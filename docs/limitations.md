@@ -1,0 +1,10 @@
+# AgriLabel AI — Known Limitations
+
+1. **External Tesseract Dependency:** Real OCR requires Tesseract OCR (`tesseract.exe`) and language packs (`eng`, optionally `hin`, `kan`) installed separately on Windows. On hosts without Tesseract, the app and `scripts/ocr_diagnostics.py` report the missing executable cleanly rather than crashing.
+2. **Kannada OCR Disabled by Default:** Kannada OCR extraction (`kan`) is disabled (`enable_kannada_ocr=False`) until tested and verified on three real Kannada agricultural label images. Kannada UI templates remain available with a review notice.
+3. **Unreviewed Hindi & Kannada Templates:** Phrase bank entries in `assets/phrase_bank/phrases.json` for Hindi and Kannada are currently marked `PENDING_NATIVE_REVIEW` and must be checked by native speakers before claiming native-reviewed quality.
+4. **Preliminary Image Quality Thresholds:** Blur (`Laplacian variance < 80.0`), darkness (`mean < 45.0`), brightness (`mean > 225.0`), and minimum resolution (`400x400`) thresholds in `config/settings.py` are preliminary and uncalibrated on real agricultural bottles. They may miss glare on glossy labels, curved bottle distortion, or partial occlusion.
+5. **Rule-Based Extraction Boundaries:** Extraction relies on deterministic keyword dictionaries and regular expressions (`agrilabel/extraction/`). Unusual table layouts, heavily abbreviated headings, or handwritten labels may fall back to `NOT_DETECTED` or `AMBIGUOUS`.
+6. **Multilingual Q&A Routing Coverage:** Hindi and Kannada Q&A keyword lists cover only core documented terms and have not been validated on diverse farmer phrasing; the UI discloses this limitation automatically.
+7. **Evaluation Pending Real Dataset:** Accuracy, `false-READ_OK`, `false-NOT_DETECTED`, and bounding-box IoU metrics await real annotated agricultural labels (`dataset/annotations/`).
+8. **No Independent Label Verification:** `READ_OK` means *"Matches scanned text. Not independently verified."* It never guarantees regulatory accuracy or physical bottle integrity.

@@ -1,0 +1,33 @@
+{
+  "python": "3.11.2",
+  "operating_system": "Linux-6.1.158+-x86_64-with-glibc2.36",
+  "packages": {
+    "streamlit": "1.52.2",
+    "pytesseract": "0.3.13",
+    "opencv-python-headless": "4.13.0.92",
+    "Pillow": "12.3.0",
+    "PyMuPDF": "1.26.7",
+    "numpy": "2.3.5",
+    "pydantic": "2.13.5"
+  },
+  "enabled_languages": [],
+  "real_label_verification": "NOT PERFORMED",
+  "limitations": "Synthetic smoke test only; Kannada disabled pending real-label review.",
+  "executable_found": false,
+  "executable_path": null,
+  "version": null,
+  "installed_languages": [],
+  "requested_languages": [
+    "eng",
+    "hin",
+    "kan"
+  ],
+  "missing_languages": [
+    "eng",
+    "hin",
+    "kan"
+  ],
+  "kannada_ocr_enabled": false,
+  "ocr_test_passed": false,
+  "ocr_test_detail": "Tesseract executable not found. Install Tesseract OCR on Windows (e.g. UB-Mannheim build) and ensure tesseract.exe is on PATH."
+}

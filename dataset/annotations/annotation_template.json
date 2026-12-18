@@ -1,0 +1,53 @@
+{
+  "dataset_id": "TEMPLATE_REPLACE_WITH_REAL_ID",
+  "is_real_label": false,
+  "product_category": "pesticide",
+  "split": "held_out",
+  "ocr_text": "",
+  "annotation_status": "PENDING",
+  "second_person_reviewed": false,
+  "fields": {
+    "dose_instruction": {
+      "status": "PRESENT",
+      "expected_value": "EXACT_VERBATIM_DOSE_BLOCK",
+      "source_quotation": "EXACT_VERBATIM_SOURCE_QUOTATION",
+      "expected_bbox": {"x": 0, "y": 0, "width": 0, "height": 0},
+      "reviewed_by": null
+    },
+    "waiting_period": {
+      "status": "PRESENT",
+      "expected_value": "",
+      "source_quotation": "",
+      "expected_bbox": null,
+      "reviewed_by": null
+    },
+    "protective_equipment": {
+      "status": "PRESENT",
+      "expected_value": "",
+      "source_quotation": "",
+      "expected_bbox": null,
+      "reviewed_by": null
+    },
+    "first_aid": {
+      "status": "PRESENT",
+      "expected_value": "",
+      "source_quotation": "",
+      "expected_bbox": null,
+      "reviewed_by": null
+    },
+    "do_not_mix": {
+      "status": "NOT_VISIBLE",
+      "expected_value": null,
+      "source_quotation": null,
+      "expected_bbox": null,
+      "reviewed_by": null
+    },
+    "expiry_date": {
+      "status": "UNCERTAIN",
+      "expected_value": null,
+      "source_quotation": null,
+      "expected_bbox": null,
+      "reviewed_by": null
+    }
+  }
+}

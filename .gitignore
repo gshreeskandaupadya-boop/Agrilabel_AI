@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Local outputs & databases
+outputs/*.db
+outputs/*.sqlite
+outputs/*.sqlite3
+outputs/temp_*
+*.log
+
+# Private user photos / secrets
+.env
+*.key
+*.pem
+dataset/private_photos/
