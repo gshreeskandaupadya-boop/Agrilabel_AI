@@ -3,17 +3,24 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "AgriLabel AI \u2014 Pesticide & Fertilizer Label Safety Guide",
+  "description": "AgriLabel AI — Pesticide & Fertilizer Label Safety Guide",
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
     "start": "tsx server.ts --production",
+    "create-admin": "tsx scripts/createAdmin.ts",
     "lint": "tsc --noEmit",
     "test": "tsx --test tests/ocr.test.ts tests/hybrid.test.ts tests/gemini.test.ts tests/ui_rebuild.test.ts"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "core-js": "^3.51.0",
+    "cors": "^2.8.6",
     "express": "^5.3.0",
+    "fast-png": "^8.0.0",
+    "jsonwebtoken": "^9.0.3",
     "jspdf": "^4.2.1",
+    "mongodb": "^7.10.1",
     "multer": "^2.5.0",
     "openai": "^7.77.0",
     "pdfjs-dist": "^6.5.438",
@@ -23,12 +30,16 @@
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/multer": "^2.3.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "mongodb-memory-server": "^12.1.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.4"

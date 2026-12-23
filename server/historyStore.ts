@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import {
   FieldStatus,
   LabelScanResult,
@@ -7,54 +5,17 @@ import {
   ScanApiResponse,
   ScanHistoryEntry,
 } from '../shared/types.js';
-import { isValidProfileId, profileHistoryFile, touchProfileLastScan } from './profileStore.js';
+import { getDb, ObjectId } from './db.js';
+import { isValidProfileId, touchProfileLastScan } from './profileStore.js';
 
 interface StoredScanRecord {
+  scan_id: string;
   entry: ScanHistoryEntry;
   scan: LabelScanResult;
   thumbnails: ScanApiResponse['thumbnails'];
   qaHistory: QAResponse[];
-}
-
-const stores = new Map<string, Map<string, StoredScanRecord>>();
-
-function storeKey(profileId?: string): string {
-  return profileId && isValidProfileId(profileId) ? `profile:${profileId}` : 'legacy';
-}
-
-function historyFile(profileId?: string): string {
-  if (profileId && isValidProfileId(profileId)) {
-    return profileHistoryFile(profileId);
-  }
-  return path.join(process.env.AGRILABEL_DATA_DIR || path.resolve('data'), 'history.json');
-}
-
-function store(profileId?: string): Map<string, StoredScanRecord> {
-  const key = storeKey(profileId);
-  const file = historyFile(profileId);
-  let loaded = stores.get(key);
-  if (!loaded) {
-    try {
-      loaded = new Map(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : []);
-    } catch {
-      loaded = new Map();
-    }
-    stores.set(key, loaded);
-  }
-  return loaded;
-}
-
-function commit(next: Map<string, StoredScanRecord>, profileId?: string): void {
-  const file = historyFile(profileId);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify([...next]), { mode: 0o600 });
-  fs.renameSync(tmp, file);
-  stores.set(storeKey(profileId), next);
-}
-
-export function clearHistoryCacheForProfile(profileId: string): void {
-  stores.delete(storeKey(profileId));
+  profile_id: string | null;
+  created_at: string;
 }
 
 export function computeTopStatus(scan: LabelScanResult): FieldStatus {
@@ -72,9 +33,30 @@ function buildScanSummary(scan: LabelScanResult): string {
   return `${readOkCount} readable details · ${scan.conflicts_detected} conflicts`;
 }
 
-export function loadHistoryRecord(id: string, profileId?: string) {
-  const record = store(profileId).get(id) ?? null;
-  if (!record) return null;
+async function scansCol() {
+  const db = await getDb();
+  const col = db.collection('scans');
+  // Ensure indexes
+  await col.createIndex({ scan_id: 1 }, { unique: true });
+  await col.createIndex({ profile_id: 1 });
+  await col.createIndex({ 'entry.scan_date': -1 });
+  await col.createIndex({ 'entry.product_name': 'text' });
+  return col;
+}
+
+export async function clearHistoryCacheForProfile(_profileId: string): Promise<void> {
+  // No in-memory cache with MongoDB — noop
+}
+
+export async function loadHistoryRecord(id: string, profileId?: string) {
+  const col = await scansCol();
+  const query: Record<string, unknown> = { scan_id: id };
+  if (profileId && isValidProfileId(profileId)) {
+    query.profile_id = profileId;
+  }
+  const doc = await col.findOne(query);
+  if (!doc) return null;
+  const record = doc as any as StoredScanRecord;
   // Never serve saved photo thumbnails for profile-scoped history.
   if (profileId && isValidProfileId(profileId)) {
     return { ...record, thumbnails: {} };
@@ -82,27 +64,29 @@ export function loadHistoryRecord(id: string, profileId?: string) {
   return record;
 }
 
-export function appendHistoryQa(id: string, qa: QAResponse, profileId?: string) {
-  const old = store(profileId).get(id);
-  if (!old) return;
-  const next = new Map(store(profileId));
-  next.set(id, { ...old, qaHistory: [...(old.qaHistory ?? []), qa] });
-  commit(next, profileId);
+export async function appendHistoryQa(id: string, qa: QAResponse, profileId?: string): Promise<void> {
+  const col = await scansCol();
+  const query: Record<string, unknown> = { scan_id: id };
+  if (profileId && isValidProfileId(profileId)) {
+    query.profile_id = profileId;
+  }
+  await col.updateOne(query, { $push: { qaHistory: qa } as any });
 }
 
-export function clearHistoryQa(id: string, profileId?: string) {
-  const old = store(profileId).get(id);
-  if (!old) return;
-  const next = new Map(store(profileId));
-  next.set(id, { ...old, qaHistory: [] });
-  commit(next, profileId);
+export async function clearHistoryQa(id: string, profileId?: string): Promise<void> {
+  const col = await scansCol();
+  const query: Record<string, unknown> = { scan_id: id };
+  if (profileId && isValidProfileId(profileId)) {
+    query.profile_id = profileId;
+  }
+  await col.updateOne(query, { $set: { qaHistory: [] } });
 }
 
-export function insertScanSummary(
+export async function insertScanSummary(
   scan: LabelScanResult,
   thumbnails?: ScanApiResponse['thumbnails'],
   profileId?: string
-): ScanHistoryEntry {
+): Promise<ScanHistoryEntry> {
   const prodField = scan.fields['product_name'];
   const productName = prodField && prodField.value ? prodField.value : null;
   const summary = buildScanSummary(scan);
@@ -121,82 +105,154 @@ export function insertScanSummary(
   };
 
   const isProfileScoped = Boolean(profileId && isValidProfileId(profileId));
-  const old = store(profileId).get(scan.scan_id);
-  const next = new Map(store(profileId));
+  const col = await scansCol();
+
   // UI rule: photos are NEVER saved for user profiles.
-  const storedThumbnails = isProfileScoped ? {} : (thumbnails ?? old?.thumbnails ?? {});
-  next.set(scan.scan_id, {
+  const storedThumbnails = isProfileScoped ? {} : (thumbnails ?? {});
+
+  const record: StoredScanRecord = {
+    scan_id: scan.scan_id,
     entry,
     scan,
     thumbnails: storedThumbnails,
-    qaHistory: old?.qaHistory ?? [],
-  });
-  commit(next, profileId);
+    qaHistory: [],
+    profile_id: profileId || null,
+    created_at: new Date().toISOString(),
+  };
+
+  // Upsert: replace existing or insert new
+  await col.updateOne(
+    { scan_id: scan.scan_id },
+    { $set: record as any },
+    { upsert: true }
+  );
 
   if (isProfileScoped && profileId) {
-    touchProfileLastScan(profileId, scan.created_at);
+    await touchProfileLastScan(profileId, scan.created_at);
   }
   return entry;
 }
 
-export function searchScanHistory(options?: {
+export async function searchScanHistory(options?: {
   query?: string;
   category?: string;
   datePrefix?: string;
   limit?: number;
   profileId?: string;
-}): ScanHistoryEntry[] {
+}): Promise<ScanHistoryEntry[]> {
   const cleanQ = (options?.query ?? '').trim().toLowerCase();
   const cleanCat = (options?.category ?? 'all').trim().toLowerCase();
   const cleanDate = (options?.datePrefix ?? '').trim();
   const limit = options?.limit ?? 50;
 
-  const entries = Array.from(store(options?.profileId).values())
-    .map((r) => ({
-      ...r.entry,
-      top_status: r.entry.top_status ?? computeTopStatus(r.scan),
-    }))
-    .filter((entry) => {
-      if (cleanQ && !(entry.product_name ?? '').toLowerCase().includes(cleanQ)) {
-        return false;
-      }
-      if (cleanCat && cleanCat !== 'all' && entry.product_category.toLowerCase() !== cleanCat) {
-        return false;
-      }
-      if (cleanDate && !entry.scan_date.startsWith(cleanDate)) {
-        return false;
-      }
-      return true;
-    })
-    .sort((a, b) => b.scan_date.localeCompare(a.scan_date));
+  const col = await scansCol();
+  const mongoQuery: Record<string, unknown> = {};
 
-  return entries.slice(0, limit);
-}
-
-export function loadScanById(scanId: string, profileId?: string): LabelScanResult | null {
-  return store(profileId).get(scanId)?.scan ?? null;
-}
-
-export function deleteScan(scanId: string, profileId?: string): number {
-  const next = new Map(store(profileId));
-  const deleted = next.delete(scanId);
-  if (deleted) {
-    commit(next, profileId);
-    if (profileId && isValidProfileId(profileId)) {
-      const latest = Array.from(next.values())
-        .map((r) => r.entry.scan_date)
-        .sort((a, b) => b.localeCompare(a))[0] ?? null;
-      touchProfileLastScan(profileId, latest);
-    }
+  if (options?.profileId && isValidProfileId(options.profileId)) {
+    mongoQuery.profile_id = options.profileId;
   }
-  return deleted ? 1 : 0;
+
+  if (cleanCat && cleanCat !== 'all') {
+    mongoQuery['entry.product_category'] = cleanCat;
+  }
+
+  if (cleanDate) {
+    mongoQuery['entry.scan_date'] = { $regex: `^${cleanDate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` };
+  }
+
+  if (cleanQ) {
+    // Text search on product_name
+    const escaped = cleanQ.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    mongoQuery['entry.product_name'] = { $regex: escaped, $options: 'i' };
+  }
+
+  const cursor = col
+    .find(mongoQuery)
+    .sort({ 'entry.scan_date': -1 })
+    .limit(limit);
+
+  const docs = await cursor.toArray();
+  const entries = docs.map((d: any) => ({
+    ...d.entry,
+    top_status: d.entry.top_status ?? computeTopStatus(d.scan),
+  }));
+
+  return entries;
 }
 
-export function deleteAllHistory(profileId?: string): number {
-  const count = store(profileId).size;
-  commit(new Map(), profileId);
+export async function loadScanById(scanId: string, profileId?: string): Promise<LabelScanResult | null> {
+  const col = await scansCol();
+  const query: Record<string, unknown> = { scan_id: scanId };
   if (profileId && isValidProfileId(profileId)) {
-    touchProfileLastScan(profileId, null);
+    query.profile_id = profileId;
   }
-  return count;
+  const doc = await col.findOne(query);
+  if (!doc) return null;
+  return (doc as any).scan ?? null;
+}
+
+export async function deleteScan(scanId: string, profileId?: string): Promise<number> {
+  const col = await scansCol();
+  const query: Record<string, unknown> = { scan_id: scanId };
+  if (profileId && isValidProfileId(profileId)) {
+    query.profile_id = profileId;
+  }
+  const result = await col.deleteOne(query);
+  if (result.deletedCount > 0 && profileId && isValidProfileId(profileId)) {
+    // Update last_scan_at
+    const latest = await col.findOne(
+      { profile_id: profileId },
+      { sort: { 'entry.scan_date': -1 } }
+    );
+    const latestDate = latest ? (latest as any).entry?.scan_date : null;
+    await touchProfileLastScan(profileId, latestDate);
+  }
+  return result.deletedCount;
+}
+
+export async function deleteAllHistory(profileId?: string): Promise<number> {
+  const col = await scansCol();
+  const query: Record<string, unknown> = {};
+  if (profileId && isValidProfileId(profileId)) {
+    query.profile_id = profileId;
+  }
+  const result = await col.deleteMany(query);
+  if (profileId && isValidProfileId(profileId)) {
+    await touchProfileLastScan(profileId, null);
+  }
+  return result.deletedCount;
+}
+
+// ---- Offline Sync ----
+
+export interface PendingSyncPayload {
+  profile_id: string;
+  scans: Array<{
+    scan: LabelScanResult;
+    thumbnails?: ScanApiResponse['thumbnails'];
+    photoIds?: string[];
+  }>;
+}
+
+export async function syncPush(payload: PendingSyncPayload): Promise<{ inserted: number; updated: number }> {
+  let inserted = 0;
+  let updated = 0;
+  for (const item of payload.scans) {
+    const existing = await loadScanById(item.scan.scan_id, payload.profile_id);
+    await insertScanSummary(item.scan, item.thumbnails, payload.profile_id);
+    if (existing) updated++;
+    else inserted++;
+  }
+  return { inserted, updated };
+}
+
+export async function syncPull(profileId: string, since?: string): Promise<StoredScanRecord[]> {
+  const col = await scansCol();
+  const query: Record<string, unknown> = { profile_id: profileId };
+  if (since) {
+    query['entry.scan_date'] = { $gt: since };
+  }
+  const cursor = col.find(query).sort({ 'entry.scan_date': -1 }).limit(100);
+  const docs = await cursor.toArray();
+  return docs as any as StoredScanRecord[];
 }

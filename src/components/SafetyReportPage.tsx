@@ -27,6 +27,7 @@ import {
   speakOfflineText,
   stopOfflineSpeech,
 } from '../utils/tts';
+import { isHttpMode } from '../utils/apiMode';
 import { EvidenceCanvas } from './EvidenceCanvas';
 import { CameraIcon, DownloadIcon, HazardIcon, ReportIcon, VolumeIcon } from './Icons';
 import { ModalSheet } from './ModalSheet';
@@ -146,9 +147,11 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
             <CameraIcon size={18} />
             <span>Scan a label</span>
           </button>
-          <button type="button" className="btn" onClick={onRunDemo}>
-            Try a sample
-          </button>
+          {!isHttpMode() && (
+            <button type="button" className="btn" onClick={onRunDemo}>
+              Try a sample
+            </button>
+          )}
         </div>
       </div>
     );
