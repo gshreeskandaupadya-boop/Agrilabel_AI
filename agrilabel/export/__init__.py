@@ -1,17 +1,17 @@
-"""Local, zero-cost safety report exporters (JSON, CSV, TXT, printable HTML, PDF)."""
+"""Offline single-PDF safety report exporter for AgriLabel AI."""
 
-from agrilabel.export.reports import (
-    export_csv_bytes,
-    export_json_bytes,
+from agrilabel.export.pdf_report import (
+    build_pdf_from_dict,
     export_pdf_bytes,
-    export_printable_html_bytes,
-    export_text_summary_bytes,
+    export_pdf_bytes_with_count,
+    pdf_filename_for_scan,
+    scan_to_pdf_dict,
 )
 
 __all__ = [
-    "export_csv_bytes",
-    "export_json_bytes",
+    "build_pdf_from_dict",
     "export_pdf_bytes",
-    "export_printable_html_bytes",
-    "export_text_summary_bytes",
+    "export_pdf_bytes_with_count",
+    "pdf_filename_for_scan",
+    "scan_to_pdf_dict",
 ]

@@ -22,11 +22,8 @@ from agrilabel.database import (
 )
 from agrilabel.explanations import get_phrase, get_review_status_note, load_phrase_bank
 from agrilabel.export import (
-    export_csv_bytes,
-    export_json_bytes,
     export_pdf_bytes,
-    export_printable_html_bytes,
-    export_text_summary_bytes,
+    pdf_filename_for_scan,
 )
 from agrilabel.extraction import filter_dose_rows_by_crop
 from agrilabel.ocr.engine import get_tesseract_diagnostics
@@ -91,22 +88,49 @@ FIELD_ICONS: Dict[str, str] = {
 }
 
 STATUS_LABELS: Dict[FieldStatus, str] = {
-    FieldStatus.READ_OK: "READ_OK — Matches scanned text (not verified)",
-    FieldStatus.UNREADABLE: "UNREADABLE — Retake photo",
-    FieldStatus.AMBIGUOUS: "AMBIGUOUS — Check physical label",
-    FieldStatus.NOT_DETECTED: "NOT_DETECTED — Check printed label",
-    FieldStatus.CONFLICT: "CONFLICT — Front/back mismatch",
-    FieldStatus.NOT_APPLICABLE: "NOT_APPLICABLE",
+    FieldStatus.READ_OK: "Read from label",
+    FieldStatus.UNREADABLE: "Could not read",
+    FieldStatus.AMBIGUOUS: "Unclear, check bottle",
+    FieldStatus.NOT_DETECTED: "Not detected by scan",
+    FieldStatus.CONFLICT: "Front and back differ",
+    FieldStatus.NOT_APPLICABLE: "Does not apply",
 }
 
 STATUS_BADGE_COLORS: Dict[str, str] = {
-    "READ_OK": "#475569",
-    "CONFLICT": "#B91C1C",
-    "UNREADABLE": "#B91C1C",
-    "AMBIGUOUS": "#B45309",
-    "NOT_DETECTED": "#475569",
-    "NOT_APPLICABLE": "#475569",
+    "READ_OK": "#44546A",
+    "CONFLICT": "#B3261E",
+    "UNREADABLE": "#B3261E",
+    "AMBIGUOUS": "#8A4B00",
+    "NOT_DETECTED": "#44546A",
+    "NOT_APPLICABLE": "#44546A",
 }
+
+
+def render_status_chip_html(status_value: str, language_code: str = "en") -> str:
+    """Return escaped icon+label status chip HTML. Never uses green."""
+    from agrilabel.ui.styles import (
+        ICON_AMBIG_SVG,
+        ICON_MINUS_SVG,
+        ICON_READ_SVG,
+        ICON_WARN_SM_SVG,
+    )
+
+    cls_map = {
+        "READ_OK": ("agri-chip agri-chip-ok", ICON_READ_SVG),
+        "AMBIGUOUS": ("agri-chip agri-chip-un", ICON_AMBIG_SVG),
+        "UNREADABLE": ("agri-chip agri-chip-bad", ICON_WARN_SM_SVG),
+        "CONFLICT": ("agri-chip agri-chip-conf", ICON_WARN_SM_SVG),
+        "NOT_DETECTED": ("agri-chip agri-chip-nd", ICON_MINUS_SVG),
+        "NOT_APPLICABLE": ("agri-chip agri-chip-nd", ICON_MINUS_SVG),
+    }
+    cls, icon = cls_map.get(status_value, ("agri-chip agri-chip-nd", ICON_MINUS_SVG))
+    label = get_phrase(f"status_chip_{status_value}", language_code)
+    if label == f"status_chip_{status_value}":
+        try:
+            label = STATUS_LABELS[FieldStatus(status_value)]
+        except ValueError:
+            label = status_value
+    return f'<span class="{cls}">{icon} {escape(label)}</span>'
 
 
 def load_mock_scan(category: ProductCategory) -> LabelScanResult:
@@ -624,56 +648,23 @@ def render_export_controls(
     import streamlit as st
 
     with st.container(border=True):
-        st.markdown(f"### 📄 {get_phrase('export_heading', language_code)}")
+        st.markdown(f"### {get_phrase('export_heading', language_code)}")
         st.caption(
-            "Exports preserve all original quotations, field statuses, unresolved conflicts, "
-            "and mandatory disclaimers. Exported files are NOT official agricultural safety certificates."
+            "The offline PDF preserves all original quotations, field statuses, unresolved conflicts, "
+            "and mandatory disclaimers. It is NOT an official agricultural safety certificate."
         )
-        c1, c2, c3, c4, c5 = st.columns(5)
-        with c1:
+        try:
+            pdf_data = export_pdf_bytes(scan, supplementary_fields)
             st.download_button(
-                "JSON",
-                data=export_json_bytes(scan),
-                file_name=f"{scan.scan_id}.json",
-                mime="application/json",
+                get_phrase("download_pdf", language_code),
+                data=pdf_data,
+                file_name=pdf_filename_for_scan(scan),
+                mime="application/pdf",
+                type="primary",
                 use_container_width=True,
             )
-        with c2:
-            st.download_button(
-                "CSV",
-                data=export_csv_bytes(scan),
-                file_name=f"{scan.scan_id}_fields.csv",
-                mime="text/csv",
-                use_container_width=True,
-            )
-        with c3:
-            st.download_button(
-                "Summary (.txt)",
-                data=export_text_summary_bytes(scan, supplementary_fields),
-                file_name=f"{scan.scan_id}_summary.txt",
-                mime="text/plain",
-                use_container_width=True,
-            )
-        with c4:
-            st.download_button(
-                "Printable HTML",
-                data=export_printable_html_bytes(scan, supplementary_fields),
-                file_name=f"{scan.scan_id}_printable.html",
-                mime="text/html",
-                use_container_width=True,
-            )
-        with c5:
-            try:
-                pdf_data = export_pdf_bytes(scan, supplementary_fields)
-                st.download_button(
-                    "PDF Report",
-                    data=pdf_data,
-                    file_name=f"{scan.scan_id}_report.pdf",
-                    mime="application/pdf",
-                    use_container_width=True,
-                )
-            except Exception:
-                st.button("PDF Unavailable", disabled=True, use_container_width=True)
+        except Exception:
+            st.button("PDF Unavailable", disabled=True, use_container_width=True)
 
 
 def render_scan_results(

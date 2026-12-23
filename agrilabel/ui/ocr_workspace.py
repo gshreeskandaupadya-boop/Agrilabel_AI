@@ -22,7 +22,6 @@ def render_ocr_result(result: OCRScanResult, front: tuple[bytes, str], back: tup
     if result.agricultural_indicator == 'uncertain':
         st.warning('Could not identify common agricultural label terms. Check that this is an agricultural product label; this heuristic is not a product classification.')
     st.caption(f'{result.scan_id} · {result.duration_seconds:.2f} s · {", ".join(result.selected_languages)} · {result.engine_version or "version unavailable"}')
-    st.download_button('Download OCR JSON', result.model_dump_json(indent=2), file_name='agrilabel_ocr.json', mime='application/json', key='download_ocr')
     for source in result.sources:
         with st.expander(f'{source.side.title()} · page {source.page} · {len(source.words)} words', expanded=False):
             st.caption(f'{source.source_id} · {source.original_width} × {source.original_height} px · quality: {source.quality_status}')

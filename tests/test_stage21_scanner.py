@@ -77,22 +77,26 @@ def test_multilingual_quality_messages_and_low_contrast():
 def test_reset_and_removal_clear_ocr_state():
     from pathlib import Path
     from streamlit.testing.v1 import AppTest
-    from agrilabel.ocr.scanner import OCRScanResult
     root = Path(__file__).resolve().parents[1]
     app = AppTest.from_file(str(root / 'app.py')).run(timeout=30)
+    app.button(key='welcome_continue').click().run(timeout=30)
+    app.button(key='login_guest_btn').click().run(timeout=30)
     fixture = (root / 'tests/fixtures/synthetic_clean.png').read_bytes()
-    app.session_state['front_saved_upload'] = (fixture, 'synthetic_clean.png')
-    app.button(key='nav_Scan Label').click().run(timeout=30)
-    app.session_state['ocr_result'] = OCRScanResult(scan_id='synthetic', product_category='pesticide',
-        selected_languages=['eng'], engine_version=None, sources=[], duration_seconds=0, status='OCR_COMPLETE', agricultural_indicator='uncertain')
-    app.session_state['ocr_key'] = app.session_state['scanner_input_key']
-    app.button(key='front_remove_upload').click().run(timeout=30)
-    assert app.session_state['ocr_result'] is None
-    app.session_state['front_saved_upload'] = (fixture, 'synthetic_clean.png')
+    app.session_state['front_photo_bytes'] = fixture
+    app.session_state['front_photo_name'] = 'synthetic_clean.png'
+    app.button(key='rail_add_photos').click().run(timeout=30)
+    app.button(key='drop_rm_front').click().run(timeout=30)
+    assert app.session_state['front_photo_bytes'] is None
+    assert app.session_state['front_quality'] is None
+    app.session_state['front_photo_bytes'] = fixture
+    app.session_state['front_photo_name'] = 'synthetic_clean.png'
     app.run(timeout=30)
-    app.button(key='clear_scan_btn').click().run(timeout=30)
-    assert app.session_state['front_saved_upload'] is None
-    assert app.session_state['ocr_result'] is None
+    app.button(key='add_next_check').click().run(timeout=30)
+    assert not app.exception
+    assert app.session_state['screen'] == 'check_photos'
+    app.button(key='check_reset').click().run(timeout=30)
+    assert app.session_state['front_photo_bytes'] is None
+    assert app.session_state['front_quality'] is None
     assert not app.exception
 
 

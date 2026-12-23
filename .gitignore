@@ -1,6 +1,20 @@
-node_modules/
-dist/
-.tessdata-cache/
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Local outputs & databases
+outputs/*.db
+outputs/*.sqlite
+outputs/*.sqlite3
+outputs/profiles/
+outputs/temp_*
 *.log
 .env
 *.key

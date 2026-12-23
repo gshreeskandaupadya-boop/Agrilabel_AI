@@ -119,6 +119,10 @@ def test_frozen_schema_contract_exists() -> None:
     assert "fields" in schema_json["properties"]
 
 
+def _has_banner(at) -> bool:
+    return any(MANDATORY_SAFETY_BANNER in getattr(h, "body", "") for h in at.get("html"))
+
+
 def test_streamlit_app_launches_and_loads_demo_on_explicit_request() -> None:
     import pytest
     pytest.importorskip("streamlit", reason="Streamlit unavailable; UI verification pending")
@@ -128,17 +132,17 @@ def test_streamlit_app_launches_and_loads_demo_on_explicit_request() -> None:
         str(Path(__file__).resolve().parents[1] / "app.py")
     ).run(timeout=20)
     assert not at.exception
-    assert any(MANDATORY_SAFETY_BANNER in w.value for w in at.warning)
+    assert _has_banner(at)
 
-    # Real scanning is the default; synthetic data must be explicitly requested.
-    at.button(key="nav_Scan Label").click().run(timeout=30)
-    at.toggle(key="demo_mode").set_value(True)
-    at.run(timeout=20)
-    at.button(key="run_scan_button").click()
-    at.run(timeout=20)
+    # Welcome -> Login -> Guest -> Home -> explicit synthetic sample report
+    at.button(key="welcome_continue").click().run(timeout=20)
+    at.button(key="login_guest_btn").click().run(timeout=20)
     assert not at.exception
-    assert any("Extracted label information" in item.value for item in at.subheader)
-
+    at.button(key="home_try_sample").click().run(timeout=20)
+    assert not at.exception
+    assert at.session_state["screen"] == "report"
+    assert at.session_state["is_synthetic_demo"] is True
+    assert any("Synthetic demonstration" in getattr(h, "body", "") for h in at.get("html"))
 
 
 def test_ui_language_category_and_missing_fields():
@@ -146,15 +150,18 @@ def test_ui_language_category_and_missing_fields():
     pytest.importorskip("streamlit", reason="Streamlit unavailable; UI verification pending")
     from streamlit.testing.v1 import AppTest
     at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run(timeout=30)
-    for lang in ("हिन्दी (Hindi)", "ಕನ್ನಡ (Kannada)", "English"):
-        at.selectbox[0].set_value(lang).run(timeout=30)
+    for lang_key in ("welcome_lang_hi", "welcome_lang_kn", "welcome_lang_en"):
+        at.button(key=lang_key).click().run(timeout=30)
         assert not at.exception
-        assert any(MANDATORY_SAFETY_BANNER in w.value for w in at.warning)
-    at.radio[0].set_value("Fertilizer").run(timeout=30)
-    at.button(key="nav_Scan Label").click().run(timeout=30)
-    at.toggle(key="demo_mode").set_value(True).run(timeout=30)
-    at.button(key="run_scan_button").click().run(timeout=30)
+        assert _has_banner(at)
+    at.button(key="welcome_continue").click().run(timeout=30)
+    at.button(key="login_guest_btn").click().run(timeout=30)
+    at.button(key="rail_add_photos").click().run(timeout=30)
+    at.button(key="cat_fert").click().run(timeout=30)
+    assert at.session_state["product_category"] == "fertilizer"
+    at.button(key="rail_home").click().run(timeout=30)
+    at.button(key="home_try_sample").click().run(timeout=30)
     assert not at.exception
-    at.session_state["scan_result"].fields.clear()
+    at.session_state["active_scan"].fields.clear()
     at.run(timeout=30)
     assert not at.exception
