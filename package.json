@@ -9,7 +9,7 @@
     "build": "vite build",
     "start": "tsx server.ts --production",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/ocr.test.ts tests/hybrid.test.ts tests/gemini.test.ts"
+    "test": "tsx --test tests/ocr.test.ts tests/hybrid.test.ts tests/gemini.test.ts tests/ui_rebuild.test.ts"
   },
   "dependencies": {
     "express": "^5.3.0",

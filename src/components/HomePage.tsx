@@ -1,90 +1,125 @@
 import React from 'react';
-import { getPhrase } from '../../shared/phrases';
-import { DisplayLanguage, OCRDiagnostic } from '../../shared/types';
-import { TtsDiagnostics } from '../utils/tts';
+import {
+  DisplayLanguage,
+  FieldStatus,
+  ProfileSummary,
+  ScanHistoryEntry,
+} from '../../shared/types';
+import { formatShortDate } from '../utils/resultPresentation';
+import { CameraIcon } from './Icons';
+import { StatusChip } from './StatusChip';
 
 interface HomePageProps {
   languageCode: DisplayLanguage;
-  diagnostic: OCRDiagnostic | null;
-  ttsDiag: TtsDiagnostics;
+  profile: ProfileSummary | null;
+  recentEntries: ScanHistoryEntry[];
   onGoScan: () => void;
-  onRunDemo: (variant?: 'educational' | 'rich_mock') => void;
+  onRunDemo: () => void;
+  onOpenReport: (scanId: string) => void;
+  onGoHistory: () => void;
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
-  languageCode,
-  diagnostic,
-  ttsDiag,
+  profile,
+  recentEntries,
   onGoScan,
   onRunDemo,
+  onOpenReport,
+  onGoHistory,
 }) => {
-  const features = ['scanner', 'report', 'language', 'voice', 'evidence', 'qa'] as const;
+  const recent = recentEntries.slice(0, 5);
+  const greetingName = profile ? profile.name : 'Guest';
 
   return (
     <div>
-      <section className="agri-hero">
-        <div className="agri-hero-title">{getPhrase('hero_title', languageCode)}</div>
-        <p className="agri-hero-sub">{getPhrase('tagline', languageCode)}</p>
-        <p className="agri-hero-body">{getPhrase('hero_description', languageCode)}</p>
-      </section>
+      <h1>Hello, {greetingName}</h1>
+      <p className="lead">Keep the bottle or bag with you, then scan its label.</p>
 
-      <div className="grid-2" style={{ marginBottom: '0.75rem' }}>
-        <button type="button" className="btn btn-primary btn-block" onClick={onGoScan}>
-          📷 {getPhrase('cta_scan_label', languageCode)}
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-block"
-          onClick={() => onRunDemo('educational')}
-        >
-          🧪 {getPhrase('cta_try_demo', languageCode)}
-        </button>
-      </div>
-
-      <div className="agri-section-header">{getPhrase('how_it_works', languageCode)}</div>
-      <div className="grid-3">
-        {[1, 2, 3].map((step) => (
-          <div key={step} className="step-card">
-            <div className="step-title">
-              {getPhrase(`step_${step}_title`, languageCode)}
-            </div>
-            <div>{getPhrase(`step_${step}_desc`, languageCode)}</div>
+      <div className="hero-scan">
+        <div className="hero-scan-copy">
+          <h2>Scan a label</h2>
+          <p>Take a photo of the front, and the back if it has text.</p>
+          <div className="btn-row">
+            <button type="button" className="btn btn-primary" onClick={onGoScan}>
+              <CameraIcon size={18} />
+              <span>Scan a label</span>
+            </button>
+            <button type="button" className="btn" onClick={onRunDemo}>
+              Try a sample
+            </button>
           </div>
-        ))}
+        </div>
+        <img
+          src="/assets/demo/synthetic_label.png"
+          alt="Sample synthetic label illustration"
+          className="hero-tilt"
+        />
       </div>
 
-      <div className="agri-section-header">{getPhrase('features_heading', languageCode)}</div>
-      <div className="grid-3">
-        {features.map((feature) => (
-          <div key={feature} className="agri-card" style={{ marginBottom: 0 }}>
-            <strong>{getPhrase(`feature_${feature}`, languageCode)}</strong>
-            <p className="caption" style={{ marginBottom: 0, marginTop: '0.35rem' }}>
-              {getPhrase(`feature_${feature}_desc`, languageCode)}
-            </p>
-          </div>
-        ))}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'baseline',
+          marginTop: '1.75rem',
+          marginBottom: '0.6rem',
+        }}
+      >
+        <h2 style={{ margin: 0 }}>Recent reports</h2>
+        {recentEntries.length > 5 && (
+          <button type="button" className="link-btn" onClick={onGoHistory}>
+            See all ({recentEntries.length})
+          </button>
+        )}
       </div>
 
-      <div className="grid-2" style={{ marginTop: '1rem' }}>
-        <div className="agri-card">
-          <strong>⛔ {getPhrase('cannot_do_title', languageCode)}</strong>
-          <p style={{ marginBottom: 0, marginTop: '0.45rem' }}>
-            {getPhrase('cannot_do_body', languageCode)}
+      {!profile ? (
+        <div className="card">
+          <p style={{ margin: 0, color: 'var(--muted)' }}>
+            Guest session: reports are temporary and are not saved after you end the session.
           </p>
         </div>
-        <div className="agri-card">
-          <strong>💻 Offline &amp; OCR Readiness</strong>
-          <p style={{ marginBottom: '0.35rem', marginTop: '0.45rem' }}>
-            Tesseract OCR:{' '}
-            {diagnostic?.executable_found
-              ? `Ready (${diagnostic.version})`
-              : 'Not installed'}{' '}
-            | Offline Audio: {ttsDiag.detail || ttsDiag.engine_name}
-          </p>
-          <p className="caption" style={{ marginBottom: 0 }}>
-            Local OCR and browser-native speech; optional Gemini or OpenAI Vision and evidence-grounded Q&A when configured. API usage may incur charges.
+      ) : recent.length === 0 ? (
+        <div className="card">
+          <p style={{ margin: 0, color: 'var(--muted)' }}>
+            No saved reports yet. Scan your first label.
           </p>
         </div>
+      ) : (
+        <div className="list-card">
+          {recent.map((entry) => {
+            const topStatus =
+              entry.top_status ??
+              (entry.conflicts_detected > 0 ? FieldStatus.CONFLICT : FieldStatus.READ_OK);
+            return (
+              <div key={entry.scan_id} className="list-row">
+                <div className="list-row-main">
+                  <strong>{entry.product_name || `${entry.product_category} label`}</strong>
+                  <div className="list-row-meta">
+                    <span>{formatShortDate(entry.scan_date)}</span>
+                    <span>·</span>
+                    <span style={{ textTransform: 'capitalize' }}>{entry.product_category}</span>
+                  </div>
+                </div>
+                <StatusChip status={topStatus} />
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  onClick={() => onOpenReport(entry.scan_id)}
+                >
+                  Open
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="not-do-note">
+        <strong>What this app will not do</strong>
+        <p>
+          It does not calculate doses, choose a spray, name a crop disease, pick a winner between front and back, or approve tank mixing.
+        </p>
       </div>
     </div>
   );

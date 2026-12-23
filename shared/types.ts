@@ -260,6 +260,18 @@ export interface ScanHistoryEntry {
   language: string;
   conflicts_detected: number;
   has_full_report: boolean;
+  top_status?: FieldStatus;
+}
+
+export interface ProfileSummary {
+  profile_id: string;
+  name: string;
+  language: DisplayLanguage;
+  failed_attempts: number;
+  locked_until: number;
+  locked_seconds: number;
+  created_at: string;
+  last_scan_at: string | null;
 }
 
 export interface ScanApiResponse {

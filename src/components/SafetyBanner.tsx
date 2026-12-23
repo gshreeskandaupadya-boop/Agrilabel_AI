@@ -1,19 +1,17 @@
 import React from 'react';
 import { getPhrase } from '../../shared/phrases';
-import { DisplayLanguage, MANDATORY_SAFETY_BANNER } from '../../shared/types';
+import { DisplayLanguage } from '../../shared/types';
+import { HazardIcon } from './Icons';
 
 interface SafetyBannerProps {
   languageCode: DisplayLanguage;
 }
 
 export const SafetyBanner: React.FC<SafetyBannerProps> = ({ languageCode }) => {
-  const suffix =
-    languageCode !== 'en' ? ` | ${getPhrase('mandatory_safety_warning', languageCode)}` : '';
-
   return (
-    <div className="agri-safety-sticky" role="alert">
-      ⚠️ SAFETY FIRST — {MANDATORY_SAFETY_BANNER}
-      {suffix}
+    <div className="safety-banner" role="alert" aria-live="polite">
+      <HazardIcon size={18} />
+      <span>{getPhrase('safety_banner', languageCode)}</span>
     </div>
   );
 };

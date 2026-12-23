@@ -1,182 +1,275 @@
 import React, { useState } from 'react';
-import { getPhrase } from '../../shared/phrases';
-import { DisplayLanguage, ScanHistoryEntry } from '../../shared/types';
+import {
+  DisplayLanguage,
+  FieldStatus,
+  ProfileSummary,
+  ScanHistoryEntry,
+} from '../../shared/types';
+import { formatShortDate } from '../utils/resultPresentation';
+import { CameraIcon, DownloadIcon, SearchIcon, TrashIcon } from './Icons';
+import { ModalSheet } from './ModalSheet';
+import { StatusChip } from './StatusChip';
 
 interface ScanHistoryPageProps {
   languageCode: DisplayLanguage;
+  profile: ProfileSummary | null;
   entries: ScanHistoryEntry[];
-  onFilterChange: (filters: { query: string; category: string; datePrefix: string }) => void;
-  onAskScan: (id:string)=>Promise<string|null>;
-  onReopenScan: (scanId: string) => Promise<string | null>;
+  onFilterChange: (filters: { q: string; category: string; date: string }) => void;
+  onOpenReport: (scanId: string) => void;
+  onDownloadPdfForId: (scanId: string) => Promise<void>;
   onDeleteScan: (scanId: string) => Promise<void>;
   onClearAll: () => Promise<void>;
+  onGoScan: () => void;
 }
 
+type DeleteTarget =
+  | { kind: 'single'; entry: ScanHistoryEntry }
+  | { kind: 'all' }
+  | null;
+
 export const ScanHistoryPage: React.FC<ScanHistoryPageProps> = ({
-  languageCode,
+  profile,
   entries,
   onFilterChange,
-  onReopenScan,
-  onAskScan,
+  onOpenReport,
+  onDownloadPdfForId,
   onDeleteScan,
   onClearAll,
+  onGoScan,
 }) => {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
-  const [datePrefix, setDatePrefix] = useState('');
-  const [confirmClearAll, setConfirmClearAll] = useState(false);
-  const [confirmDeleteIds, setConfirmDeleteIds] = useState<Record<string, boolean>>({});
-  const [statusError, setStatusError] = useState<string | null>(null);
+  const [dateFilter, setDateFilter] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const applyFilter = (nextQ: string, nextCat: string, nextDate: string) => {
-    setQuery(nextQ);
-    setCategory(nextCat);
-    setDatePrefix(nextDate);
-    onFilterChange({ query: nextQ, category: nextCat, datePrefix: nextDate });
+  const hasFilters = Boolean(query.trim() || category !== 'all' || dateFilter);
+
+  const applyFilters = (next: { q: string; category: string; date: string }) => {
+    setQuery(next.q);
+    setCategory(next.category);
+    setDateFilter(next.date);
+    onFilterChange(next);
+  };
+
+  const openDelete = (target: DeleteTarget) => {
+    setConfirmed(false);
+    setDeleteTarget(target);
+  };
+
+  const executeDelete = async () => {
+    if (!deleteTarget || !confirmed) return;
+    if (deleteTarget.kind === 'single') {
+      await onDeleteScan(deleteTarget.entry.scan_id);
+    } else {
+      await onClearAll();
+    }
+    setDeleteTarget(null);
+    setConfirmed(false);
   };
 
   return (
     <div>
-      <h2>{getPhrase('history_heading', languageCode)}</h2>
-      <div className="alert alert-info">
-        Scans are saved automatically on this computer with report text, reduced label previews and questions. Open any saved scan to review, ask questions or export.
-      </div>
+      <h1>Saved reports</h1>
 
-      <div className="grid-3" style={{ marginBottom: '0.85rem' }}>
-        <div>
-          <label htmlFor="hist-search-input" className="agri-label">
-            Search by product name
-          </label>
-          <input
-            id="hist-search-input"
-            type="text"
-            className="agri-input"
-            value={query}
-            onChange={(e) => applyFilter(e.target.value, category, datePrefix)}
-          />
+      {!profile ? (
+        <div className="card" style={{ maxWidth: '540px' }}>
+          <p style={{ marginTop: 0 }}>
+            Guest sessions do not save reports. Create a local profile to keep your scan history on this device.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={onGoScan}>
+            <CameraIcon size={18} />
+            <span>Scan a label</span>
+          </button>
         </div>
-        <div>
-          <label htmlFor="hist-cat-select" className="agri-label">
-            Category
-          </label>
-          <select
-            id="hist-cat-select"
-            className="agri-select"
-            value={category}
-            onChange={(e) => applyFilter(query, e.target.value, datePrefix)}
-          >
-            <option value="all">all</option>
-            <option value="pesticide">pesticide</option>
-            <option value="fertilizer">fertilizer</option>
-          </select>
-        </div>
-        <div>
-          <label htmlFor="hist-date-input" className="agri-label">
-            Date prefix (YYYY-MM-DD)
-          </label>
-          <input
-            id="hist-date-input"
-            type="text"
-            className="agri-input"
-            placeholder="2026-12-18"
-            value={datePrefix}
-            onChange={(e) => applyFilter(query, category, e.target.value)}
-          />
-        </div>
-      </div>
-
-      {statusError && <div className="alert alert-error">{statusError}</div>}
-
-      {entries.length === 0 ? (
-        <div className="alert alert-info">No matching scan history entries found.</div>
       ) : (
         <>
-          <div className="agri-card">
-            <label className="agri-radio-option" style={{ marginBottom: '0.5rem' }}>
+          <div className="filters-bar">
+            <div className="search-wrap">
+              <SearchIcon size={18} />
+              <label htmlFor="history-search" className="sr-only">
+                Search product name
+              </label>
               <input
-                type="checkbox"
-                checked={confirmClearAll}
-                onChange={(e) => setConfirmClearAll(e.target.checked)}
+                id="history-search"
+                type="search"
+                className="text-input"
+                placeholder="Search product name"
+                value={query}
+                onChange={(e) => applyFilters({ q: e.target.value, category, date: dateFilter })}
               />
-              I understand that clearing history permanently deletes all saved reports.
+            </div>
+
+            <div className="filter-pills" role="group" aria-label="Filter by category">
+              {(['all', 'pesticide', 'fertilizer'] as const).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={category === cat ? 'active' : ''}
+                  aria-pressed={category === cat}
+                  onClick={() => applyFilters({ q: query, category: cat, date: dateFilter })}
+                >
+                  {cat === 'all' ? 'All' : cat === 'pesticide' ? 'Pesticide' : 'Fertilizer'}
+                </button>
+              ))}
+            </div>
+
+            <label htmlFor="history-date" className="sr-only">
+              Filter by date
             </label>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={!confirmClearAll}
-              onClick={async () => {
-                await onClearAll();
-                setConfirmClearAll(false);
-              }}
-            >
-              Clear All Scan History
-            </button>
+            <input
+              id="history-date"
+              type="date"
+              className="text-input"
+              style={{ width: 'auto', minHeight: '44px' }}
+              value={dateFilter}
+              onChange={(e) => applyFilters({ q: query, category, date: e.target.value })}
+            />
           </div>
 
-          {entries.map((entry) => (
-            <div key={entry.scan_id} className="agri-card">
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: '1rem',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <div>
-                  <strong style={{ fontSize: '1.06rem' }}>
-                    {entry.product_name || 'Unnamed product'}
-                  </strong>
-                  <p className="caption" style={{ margin: '0.2rem 0 0' }}>
-                    {entry.product_category} · {entry.scan_date.slice(0, 19)} ·{' '}
-                    {entry.scan_summary} · {entry.language.toUpperCase()}
-                  </p>
-                </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center' }}>
-                  {entry.has_full_report ? (
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={async () => {
-                        const err = await onReopenScan(entry.scan_id);
-                        if (err) setStatusError(err);
-                      }}
-                    >
-                      Open Report
-                    </button>
-                  ) : (
-                    <span className="caption">Summary only</span>
-                  )}
-
-                  {entry.has_full_report&&<button className="btn btn-secondary" onClick={async()=>{const err=await onAskScan(entry.scan_id);if(err)setStatusError(err);}}>Ask about label</button>}
-                  <label className="agri-radio-option">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(confirmDeleteIds[entry.scan_id])}
-                      onChange={(e) =>
-                        setConfirmDeleteIds((prev) => ({
-                          ...prev,
-                          [entry.scan_id]: e.target.checked,
-                        }))
-                      }
-                    />
-                    Confirm delete
-                  </label>
+          {entries.length === 0 ? (
+            <div className="card" style={{ maxWidth: '520px' }}>
+              {hasFilters ? (
+                <>
+                  <p style={{ marginTop: 0, fontWeight: 700 }}>No report matches your filters.</p>
                   <button
                     type="button"
-                    className="btn btn-secondary"
-                    disabled={!confirmDeleteIds[entry.scan_id]}
-                    onClick={() => void onDeleteScan(entry.scan_id)}
+                    className="btn"
+                    onClick={() => applyFilters({ q: '', category: 'all', date: '' })}
                   >
-                    Delete
+                    Clear filters
                   </button>
-                </div>
-              </div>
+                </>
+              ) : (
+                <>
+                  <p style={{ marginTop: 0, fontWeight: 700 }}>No saved reports yet.</p>
+                  <p className="muted">Scan a label and it will be saved automatically in your profile.</p>
+                  <button type="button" className="btn btn-primary" onClick={onGoScan}>
+                    <CameraIcon size={18} />
+                    <span>Scan a label</span>
+                  </button>
+                </>
+              )}
             </div>
-          ))}
+          ) : (
+            <>
+              <div className="list-card">
+                {entries.map((entry) => {
+                  const status =
+                    entry.top_status ??
+                    (entry.conflicts_detected > 0 ? FieldStatus.CONFLICT : FieldStatus.READ_OK);
+                  const displayName =
+                    entry.product_name || `${entry.product_category} label`;
+                  return (
+                    <div key={entry.scan_id} className="list-row">
+                      <div className="list-row-main">
+                        <strong>{displayName}</strong>
+                        <div className="list-row-meta">
+                          <span>{formatShortDate(entry.scan_date)}</span>
+                          <span>·</span>
+                          <span style={{ textTransform: 'capitalize' }}>
+                            {entry.product_category}
+                          </span>
+                        </div>
+                      </div>
+
+                      <StatusChip status={status} />
+
+                      <div className="list-row-actions btn-row" style={{ gap: '0.45rem' }}>
+                        <button
+                          type="button"
+                          className="btn btn-small"
+                          onClick={() => onOpenReport(entry.scan_id)}
+                        >
+                          Open
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-small"
+                          disabled={busyId === entry.scan_id}
+                          onClick={() => {
+                            setBusyId(entry.scan_id);
+                            void onDownloadPdfForId(entry.scan_id).finally(() => setBusyId(null));
+                          }}
+                        >
+                          <DownloadIcon size={15} />
+                          <span>PDF</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon danger"
+                          aria-label={`Delete report ${displayName}`}
+                          onClick={() => openDelete({ kind: 'single', entry })}
+                        >
+                          <TrashIcon size={17} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <small style={{ marginTop: '0.85rem' }}>
+                Photos are never saved. A reopened report shows the printed words without photo clips.
+              </small>
+              <div style={{ marginTop: '0.65rem' }}>
+                <button
+                  type="button"
+                  className="link-btn danger"
+                  onClick={() => openDelete({ kind: 'all' })}
+                >
+                  Clear all history
+                </button>
+              </div>
+            </>
+          )}
         </>
+      )}
+
+      {/* Screen 15: Delete confirmation modal / bottom sheet */}
+      {deleteTarget && (
+        <ModalSheet
+          title={deleteTarget.kind === 'all' ? 'Clear all history?' : 'Delete this report?'}
+          onClose={() => setDeleteTarget(null)}
+        >
+          <p style={{ marginTop: 0 }}>
+            {deleteTarget.kind === 'all'
+              ? `All ${entries.length} saved reports in this profile will be permanently deleted. This cannot be undone.`
+              : `${deleteTarget.entry.product_name || deleteTarget.entry.product_category}, ${formatShortDate(deleteTarget.entry.scan_date)}. This cannot be undone.`}
+          </p>
+
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+            />
+            <span>
+              {deleteTarget.kind === 'all'
+                ? 'Yes, delete all saved reports'
+                : 'Yes, delete this report'}
+            </span>
+          </label>
+
+          <div className="btn-stack">
+            <button
+              type="button"
+              className="btn btn-danger btn-wide"
+              disabled={!confirmed}
+              onClick={() => void executeDelete()}
+            >
+              {deleteTarget.kind === 'all' ? 'Clear all history' : 'Delete report'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-wide"
+              onClick={() => setDeleteTarget(null)}
+            >
+              Keep it
+            </button>
+          </div>
+        </ModalSheet>
       )}
     </div>
   );
