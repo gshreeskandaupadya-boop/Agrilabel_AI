@@ -1,0 +1,7 @@
+{
+  "comparison_name": "OCR/rule-based extraction comparison",
+  "status": "PENDING",
+  "reason": "No annotated real-label examples found in dataset/annotations/. Collect and annotate labels before reporting evaluation metrics.",
+  "baseline_a": null,
+  "pipeline_b": null
+}

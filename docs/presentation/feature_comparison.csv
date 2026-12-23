@@ -1,0 +1,7 @@
+Original proposal,Current implementation,Purpose,Status and limitation
+OpenAI vision API,Tesseract plus OpenCV,Read printed label,Local OCR code present; no OpenAI API; live OCR verification pending
+OpenAI structured output,Python rules plus Pydantic,Extract fields and quotations,Implemented rules are limited and not real-label validated
+OpenAI text model,Deterministic templates and Q&A router,Explain and answer from fields,No LLM runtime; coverage limited
+OpenAI speech,Optional local TTS,Read report aloud,Depends on installed voices; English only in report UI
+Cloud history,Session-local SQLite,Review saved scans,Session only; download to retain
+OpenAI runtime integration,No runtime integration,Original academic requirement,Faculty approval of substitution pending

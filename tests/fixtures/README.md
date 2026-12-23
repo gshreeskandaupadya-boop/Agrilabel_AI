@@ -1,0 +1,1 @@
+All mock JSON and synthetic_* files are artificial test inputs, not real labels. Regenerate images with `python scripts/generate_test_fixtures.py`. The corrupt PNG and zero-byte PNG are intentionally invalid. Conflict pair contains deliberately different waiting periods for testing only.

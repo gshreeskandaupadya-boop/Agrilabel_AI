@@ -1,0 +1,21 @@
+# Speaker script (approximately 5–7 minutes; adjust to speaking pace)
+
+**Slide 1.** Good afternoon. We are presenting AgriLabel AI, a prototype to make printed agricultural input labels easier to navigate. Its central message is: follow the label and consult an agri officer. We do not certify a product or prescribe its use.
+
+**Slide 2.** The target users include farmers, farm workers, retailers and agricultural students. These users may need to find safety information quickly in dense material. Our design separates extracting text, validating the extracted fields and explaining where the information came from. That separation matters because a plausible but invented instruction could be dangerous.
+
+**Slide 3.** Labels can have small print, technical wording, difficult lighting and language barriers. A single poor photograph can hide important instructions. Our application is a reading aid, not a replacement for the physical label, a physician, or an agricultural officer. When information is missing or unclear, the system asks the user to check the source rather than filling it in.
+
+**Slide 4.** The input is an image or PDF, optionally with a back label. The user chooses a product category and OCR language separately from the interface language. The intended outputs are extracted fields, original quotations, statuses and word evidence where available. The design avoids paid APIs, GPUs and mandatory cloud services, and runs on a local Python and Streamlit stack once dependencies are installed.
+
+**Slide 5.** We need to be explicit about academic compliance. The original specification proposes OpenAI vision, text and speech APIs. The current runtime does not integrate an OpenAI API. It uses Tesseract for OCR and deterministic rules for extraction and question routing. An Arena coding agent assisted implementation and documentation; the team should acknowledge all development tools it actually used. We must ask our faculty whether the zero-cost local replacement is acceptable for an assignment requiring OpenAI tools. We are not describing development assistance as runtime integration.
+
+**Slide 6.** In the actual architecture, the user uploads a label, the system checks image quality, preprocesses the image and runs Tesseract. Rules extract candidate fields; validation attaches status and evidence. The report and question answering consume these results. This diagram is the implemented local design. The separate OpenAI diagram is a proposal only, not a claim of an implemented service.
+
+**Slide 7.** Quality indicators are heuristics and cannot guarantee readability. OCR reports confidence in recognizing text; this is not a probability that the product is safe or that the extraction is correct. Exact quotations and real word locations are retained when available. If fields disagree across sources, neither candidate automatically wins. The application does not calculate or scale doses, diagnose pests, recommend products or confirm chemical compatibility.
+
+**Slide 8.** For the backup demonstration, we use an educational synthetic sample. It is explicitly not a real agricultural product, contains no real chemical dose, and uses pre-transcribed text. Live OCR is bypassed; therefore there are no fabricated OCR coordinates or scores. We can still demonstrate deterministic extraction, a quotation, a supported question, a missing answer, and a refusal to calculate a dose. If available, a separate real label can demonstrate actual OCR after local setup.
+
+**Slide 9.** Our saved test output records automated test results; please show the current file rather than quoting an old number. Tests include synthetic cases and mocks, so their pass count does not measure OCR or agricultural accuracy. The current sandbox did not have Tesseract, and browser, camera, Windows and real-label checks remain pending. We will only present screenshots captured from the real application and will describe their conditions honestly.
+
+**Slide 10.** Future work includes native-speaker language review, testing against real annotated labels, dynamic translation, improved handling of glare and curved labels, and optional OpenAI integration if approved and funded. In conclusion, the contribution is the source-grounded pipeline and its safety boundaries, not an assertion that OCR output is independently verified. Thank you.
