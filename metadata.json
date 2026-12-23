@@ -1,0 +1,7 @@
+{
+  "name": "AgriLabel AI",
+  "description": "Pesticide and fertilizer label safety guide for locating printed agricultural label information with verbatim extraction, front/back conflict detection, source evidence boxes, and rule-based Q&A.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
