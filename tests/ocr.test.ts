@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import sharp from 'sharp';
+import { ProductCategory } from '../shared/types.js';
+import { getOcrDiagnostics, scanOcr } from '../server/ocr.js';
+import { reportFromOcr } from '../server/pipeline.js';
+
+const category = ProductCategory.FERTILIZER;
+function fixture(filename: string, rotationDeg = 0) {
+  return { pages: [{ buffer: fs.readFileSync(filename), filename, page: 1 }], rotationDeg };
+}
+test('bundled language data is available', () => {
+  assert.ok(getOcrDiagnostics().installed_languages.includes('eng'));
+});
+test('OCR and report succeed on bundled clean fixture', async () => {
+  const { ocrResult } = await scanOcr(fixture('public/assets/fixtures/synthetic_clean.png'), null, category, ['eng']);
+  assert.equal(ocrResult.status, 'OCR_COMPLETE');
+  assert.match(ocrResult.sources[0].raw_text, /TEST SAMPLE/i);
+  assert.ok(reportFromOcr(ocrResult).report);
+});
+test('white-background label is not incorrectly rejected', async () => {
+  const { ocrResult } = await scanOcr(fixture('public/assets/demo/synthetic_label.png'), null, category, ['eng']);
+  assert.equal(ocrResult.status, 'OCR_COMPLETE');
+  assert.equal(ocrResult.sources[0].quality.is_too_bright, false);
+  assert.match(ocrResult.sources[0].raw_text, /Educational Sample/i);
+  assert.ok(reportFromOcr(ocrResult).report);
+});
+test('blurred and blank images do not generate safety reports', async () => {
+  const blurred = await scanOcr(fixture('public/assets/fixtures/synthetic_blurred.png'), null, category, ['eng']);
+  assert.throws(() => reportFromOcr(blurred.ocrResult));
+  const buffer = await sharp({create:{width:1000,height:600,channels:3,background:'#fff'}}).png().toBuffer();
+  const blank = await scanOcr({pages:[{buffer,filename:'blank.png',page:1}],rotationDeg:0}, null, category, ['eng']);
+  assert.equal(blank.ocrResult.status, 'REUPLOAD_REQUIRED');
+  assert.throws(() => reportFromOcr(blank.ocrResult));
+});
+test('invalid language is rejected without attempting a download', async () => {
+  await assert.rejects(scanOcr(fixture('public/assets/fixtures/synthetic_clean.png'), null, category, ['invalid']), /language pack not installed/i);
+});
+test('front/back conflicting values remain flagged', async () => {
+  const { ocrResult } = await scanOcr(fixture('public/assets/fixtures/synthetic_conflict_front.png'), fixture('public/assets/fixtures/synthetic_conflict_back.png'), ProductCategory.PESTICIDE, ['eng']);
+  assert.equal(ocrResult.status, 'OCR_COMPLETE');
+  assert.ok(reportFromOcr(ocrResult).report.conflicts_detected > 0);
+});
+test('manual rotation changes image dimensions', async () => {
+  const { ocrResult } = await scanOcr(fixture('public/assets/fixtures/synthetic_clean.png', 90), null, category, ['eng']);
+  assert.equal(ocrResult.sources[0].original_width, 600);
+  assert.equal(ocrResult.sources[0].original_height, 1000);
+});
+test('a third page cannot silently clear an existing conflict', async () => {
+  const front = fixture('public/assets/fixtures/synthetic_conflict_front.png');
+  const back = fixture('public/assets/fixtures/synthetic_conflict_back.png');
+  back.pages.push({...front.pages[0], page:2});
+  const {ocrResult} = await scanOcr(front, back, ProductCategory.PESTICIDE, ['eng']);
+  assert.equal(reportFromOcr(ocrResult).report.fields.waiting_period.status, 'CONFLICT');
+});
+
+test('garbled first-aid OCR is not accepted for either product category', async () => {
+  const {buildReport}=await import('../server/pipeline.js');
+  for(const category of [ProductCategory.PESTICIDE,ProductCategory.FERTILIZER]) {
+    const report=buildReport([{source_id:'front_p1',page:1,text:"Product Name: Example\nFIRST AID: A ['Y",words:[]}],category);
+    assert.equal(report.fields.first_aid.status,'UNREADABLE');
+    assert.equal(report.fields.first_aid.value,null);
+  }
+});
+
+test('actual Yara PDF preserves the entire printed first-aid section', async () => {
+  const input=fixture('tests/fixtures/yarabela-can-27-render.png');
+  const {ocrResult}=await scanOcr({...input,originalPdf:fs.readFileSync('tests/fixtures/yarabela-can-27-bag-label.pdf')},null,ProductCategory.FERTILIZER,['eng']);
+  assert.equal(ocrResult.status,'OCR_COMPLETE');
+  assert.ok(ocrResult.sources[0].embedded_pdf_text?.includes('FIRST AID:'));
+  const report=reportFromOcr(ocrResult).report;
+  const aid=report.fields.first_aid;
+  assert.equal(aid.status,'READ_OK');
+  assert.ok(aid.value?.includes('Eye Contact:'));
+  assert.ok(aid.value?.includes('Inhalation:'));
+  assert.ok(aid.value?.includes('Skin contact:'));
+  assert.ok(aid.value?.includes('Ingestion:'));
+  assert.ok(aid.validation_notes.includes('Source: embedded PDF text (not OCR).'));
+  assert.equal(aid.ocr_confidence,null);
+  assert.ok(aid.bounding_boxes.length>0);
+  assert.notEqual(report.fields.storage_instruction.status,'READ_OK');
+  assert.notEqual(report.fields.dose_instruction.status,'READ_OK');
+  assert.equal(report.fields.composition.status,'READ_OK');
+  assert.equal(report.fields.npk_grade.value,'27-0-0');
+  assert.equal(report.fields.npk_grade.status,'READ_OK');
+  assert.ok((report.fields.npk_grade.ocr_confidence??0)>=80);
+  assert.equal(report.fields.product_identifier.value,'CAN-27');
+  assert.equal(report.fields.guarantor.value,'Yara North America, Inc.');
+});
+
+test('report presentation groups first-aid text without changing the printed wording', async()=>{
+  const {firstAidSections,compositionLines,friendlyStatus}=await import('../src/utils/resultPresentation.js');
+  const sections=firstAidSections('FIRST AID:\nEye Contact: Printed eye text.\nSkin contact: Printed skin text.\nSecond sentence.');
+  assert.equal(sections.length,2);
+  assert.equal(sections[0].text,'Printed eye text.');
+  assert.equal(sections[1].text,'Printed skin text. Second sentence.');
+  assert.equal(friendlyStatus('UNREADABLE' as import('../shared/types.js').FieldStatus),'Could not read clearly');
+  assert.equal(compositionLines('Guaranteed Analysis\nTotal Nitrogen (N).......coeeemmuerienennne 27%')[0],'Total Nitrogen (N) — 27%');
+});
+test('different standalone fertilizer grades remain ambiguous instead of picking one', async()=>{
+  const {buildReport}=await import('../server/pipeline.js');
+  const report=buildReport([{source_id:'front_p1',page:1,text:'Product Name: Sample\n19-19-19\n27-0-0',words:[]}],ProductCategory.FERTILIZER);
+  assert.equal(report.fields.npk_grade.status,'AMBIGUOUS');
+});
+
+test('Safe K two-page PDF: separate label sections, full crop rows and label Q&A',async()=>{
+  const {cropRows}=await import('../shared/cropRows.js');
+  const {answerLabelQuestion}=await import('../server/qa.js');
+  const {ocrResult}=await scanOcr({rotationDeg:0,originalPdf:fs.readFileSync('tests/fixtures/yaravita-safe-k.pdf'),pages:[1,2].map(page=>({...fixture('tests/fixtures/yaravita-safe-k-page'+page+'.png').pages[0],page}))},null,ProductCategory.PESTICIDE,['eng']);
+  const report=reportFromOcr(ocrResult).report;
+  assert.equal(report.product_category,ProductCategory.FERTILIZER);
+  assert.equal(report.fields.product_name.value,'YaraVita Safe K');
+  for(const key of ['product_name','product_type','composition','manufacturer','dose_instruction','application_method','tank_mixing','precautions','protective_equipment','storage_instruction','disposal_instruction']) assert.equal(report.fields[key].status,'READ_OK',key);
+  const dose=report.fields.dose_instruction.value!;
+  assert.equal(cropRows(dose).length,8);
+  assert.ok(cropRows(dose).find(r=>r.crop==='Maize')?.instructions.includes('200 l/ha'));
+  assert.doesNotMatch(dose,/DIRECTIONS FOR USE|PRECAUTIONS|STORAGE/);
+  assert.equal(report.fields.first_aid.status,'NOT_DETECTED');
+  assert.equal(report.fields.npk_grade.status,'NOT_DETECTED');
+  assert.equal(answerLabelQuestion('how to use this',report).matched_field,'application_method');
+  assert.equal(answerLabelQuestion('What nutrients are listed?',report).matched_field,'composition');
+  assert.equal(answerLabelQuestion('What does the label say about mixing?',report).matched_field,'tank_mixing');
+  assert.match(answerLabelQuestion('dose for maize',report).answer,/Maize:/);
+  assert.doesNotMatch(answerLabelQuestion('dose for maize',report).answer,/Apple:/);
+  assert.equal(answerLabelQuestion('calculate dose for 2 acres',report).refused,true);
+});

@@ -1,0 +1,179 @@
+{
+  "schema_version": "1.0.0",
+  "scan_id": "mock-pesticide-001",
+  "product_category": "pesticide",
+  "language": "en",
+  "safety_banner": "Follow the label and consult an agri officer.",
+  "read_ok_disclaimer": "Matches scanned text. Not independently verified.",
+  "source_images": [
+    {
+      "image_id": "mock_img_front",
+      "filename": "synthetic_pesticide_front.png",
+      "side": "front",
+      "page": 1,
+      "width": 800,
+      "height": 1000,
+      "quality_report": {
+        "width": 800,
+        "height": 1000,
+        "blur_score": 142.5,
+        "mean_brightness": 145.0,
+        "is_blurry": false,
+        "is_too_dark": false,
+        "is_too_bright": false,
+        "is_low_resolution": false,
+        "orientation_angle": 0,
+        "warnings": [],
+        "preliminary_note": "Quality thresholds are preliminary and may not catch glossy, curved, or partially occluded labels."
+      }
+    }
+  ],
+  "fields": {
+    "product_name": {
+      "field_name": "product_name",
+      "value": "SAMPLE GUARD 20 EC (Synthetic Mock)",
+      "status": "READ_OK",
+      "source_quotation": "PRODUCT: SAMPLE GUARD 20 EC",
+      "source_image_id": "mock_img_front",
+      "source_page": 1,
+      "bounding_boxes": [
+        {
+          "x": 60,
+          "y": 40,
+          "width": 420,
+          "height": 38,
+          "image_id": "mock_img_front",
+          "page": 1,
+          "word_ids": ["w1", "w2", "w3", "w4", "w5"]
+        }
+      ],
+      "ocr_word_ids": ["w1", "w2", "w3", "w4", "w5"],
+      "ocr_confidence": 92.4,
+      "validation_notes": ["Synthetic mock fixture for Stage 1 UI verification."],
+      "candidate_values": [],
+      "recommended_action": "Matches scanned text. Not independently verified."
+    },
+    "active_ingredient": {
+      "field_name": "active_ingredient",
+      "value": "Chlorpyrifos 20% EC",
+      "status": "READ_OK",
+      "source_quotation": "Active Ingredient: Chlorpyrifos 20% EC",
+      "source_image_id": "mock_img_front",
+      "source_page": 1,
+      "bounding_boxes": [
+        {
+          "x": 60,
+          "y": 110,
+          "width": 440,
+          "height": 30,
+          "image_id": "mock_img_front",
+          "page": 1,
+          "word_ids": ["w6", "w7", "w8", "w9", "w10"]
+        }
+      ],
+      "ocr_word_ids": ["w6", "w7", "w8", "w9", "w10"],
+      "ocr_confidence": 89.0,
+      "validation_notes": [],
+      "candidate_values": [],
+      "recommended_action": "Matches scanned text. Not independently verified."
+    },
+    "dose_instruction": {
+      "field_name": "dose_instruction",
+      "value": "Dosage: Mix 2.0 ml per litre of water (500 ml per acre in 250 L water). Spray uniformly during calm weather.",
+      "status": "READ_OK",
+      "source_quotation": "Dosage: Mix 2.0 ml per litre of water (500 ml per acre in 250 L water). Spray uniformly during calm weather.",
+      "source_image_id": "mock_img_front",
+      "source_page": 1,
+      "bounding_boxes": [
+        {
+          "x": 60,
+          "y": 180,
+          "width": 660,
+          "height": 64,
+          "image_id": "mock_img_front",
+          "page": 1,
+          "word_ids": ["w11", "w12", "w13", "w14", "w15"]
+        }
+      ],
+      "ocr_word_ids": ["w11", "w12", "w13", "w14", "w15"],
+      "ocr_confidence": 87.5,
+      "validation_notes": ["Verbatim dose block preserved without parsing or scaling."],
+      "candidate_values": [],
+      "recommended_action": "Matches scanned text. Not independently verified."
+    },
+    "waiting_period": {
+      "field_name": "waiting_period",
+      "value": "14 days before harvest",
+      "status": "READ_OK",
+      "source_quotation": "Waiting Period (PHI): 14 days before harvest",
+      "source_image_id": "mock_img_front",
+      "source_page": 1,
+      "bounding_boxes": [],
+      "ocr_word_ids": [],
+      "ocr_confidence": 85.0,
+      "validation_notes": ["No bounding box available in this mock example."],
+      "candidate_values": [],
+      "recommended_action": "Matches scanned text. Not independently verified."
+    },
+    "protective_equipment": {
+      "field_name": "protective_equipment",
+      "value": "Wear rubber gloves, face mask, goggles, and full-sleeve apron.",
+      "status": "READ_OK",
+      "source_quotation": "PPE: Wear rubber gloves, face mask, goggles, and full-sleeve apron.",
+      "source_image_id": "mock_img_front",
+      "source_page": 1,
+      "bounding_boxes": [],
+      "ocr_word_ids": [],
+      "ocr_confidence": 84.0,
+      "validation_notes": [],
+      "candidate_values": [],
+      "recommended_action": "Matches scanned text. Not independently verified."
+    },
+    "first_aid": {
+      "field_name": "first_aid",
+      "value": "Wash skin with soap and water. If swallowed, seek immediate medical attention and show label.",
+      "status": "READ_OK",
+      "source_quotation": "First Aid: Wash skin with soap and water. If swallowed, seek immediate medical attention and show label.",
+      "source_image_id": "mock_img_front",
+      "source_page": 1,
+      "bounding_boxes": [],
+      "ocr_word_ids": [],
+      "ocr_confidence": 86.2,
+      "validation_notes": [],
+      "candidate_values": [],
+      "recommended_action": "Matches scanned text. Not independently verified."
+    },
+    "do_not_mix": {
+      "field_name": "do_not_mix",
+      "value": "Do not mix with alkaline sprays or Bordeaux mixture.",
+      "status": "READ_OK",
+      "source_quotation": "Caution: Do not mix with alkaline sprays or Bordeaux mixture.",
+      "source_image_id": "mock_img_front",
+      "source_page": 1,
+      "bounding_boxes": [],
+      "ocr_word_ids": [],
+      "ocr_confidence": 88.1,
+      "validation_notes": ["Not being listed does not mean it is safe to mix."],
+      "candidate_values": [],
+      "recommended_action": "Matches scanned text. Not independently verified."
+    },
+    "expiry_date": {
+      "field_name": "expiry_date",
+      "value": null,
+      "status": "NOT_DETECTED",
+      "source_quotation": null,
+      "source_image_id": "mock_img_front",
+      "source_page": 1,
+      "bounding_boxes": [],
+      "ocr_word_ids": [],
+      "ocr_confidence": null,
+      "validation_notes": ["Simulated missing field to demonstrate NOT_DETECTED handling."],
+      "candidate_values": [],
+      "recommended_action": "Not detected by scan. Check the printed label."
+    }
+  },
+  "raw_ocr_text": "PRODUCT: SAMPLE GUARD 20 EC\nActive Ingredient: Chlorpyrifos 20% EC\nDosage: Mix 2.0 ml per litre of water (500 ml per acre in 250 L water). Spray uniformly during calm weather.\nWaiting Period (PHI): 14 days before harvest\nPPE: Wear rubber gloves, face mask, goggles, and full-sleeve apron.\nFirst Aid: Wash skin with soap and water. If swallowed, seek immediate medical attention and show label.\nCaution: Do not mix with alkaline sprays or Bordeaux mixture.",
+  "warnings": ["Synthetic mock scan loaded for demonstration."],
+  "conflicts_detected": 0,
+  "created_at": "2026-12-16T00:00:00+00:00"
+}

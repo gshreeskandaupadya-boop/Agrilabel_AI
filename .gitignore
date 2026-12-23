@@ -16,9 +16,7 @@ outputs/*.sqlite3
 outputs/profiles/
 outputs/temp_*
 *.log
-
-# Private user photos / secrets
 .env
 *.key
 *.pem
-dataset/private_photos/
+data/

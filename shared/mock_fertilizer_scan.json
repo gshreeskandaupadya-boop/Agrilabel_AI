@@ -1,0 +1,79 @@
+{
+  "schema_version": "1.0.0",
+  "scan_id": "mock-fertilizer-001",
+  "product_category": "fertilizer",
+  "language": "en",
+  "safety_banner": "Follow the label and consult an agri officer.",
+  "read_ok_disclaimer": "Matches scanned text. Not independently verified.",
+  "source_images": [
+    {
+      "image_id": "mock_fert_front",
+      "filename": "synthetic_fertilizer_front.png",
+      "side": "front",
+      "page": 1,
+      "width": 800,
+      "height": 800,
+      "quality_report": {
+        "width": 800,
+        "height": 800,
+        "blur_score": 130.0,
+        "mean_brightness": 150.0,
+        "is_blurry": false,
+        "is_too_dark": false,
+        "is_too_bright": false,
+        "is_low_resolution": false,
+        "orientation_angle": 0,
+        "warnings": [],
+        "preliminary_note": "Quality thresholds are preliminary and may not catch glossy, curved, or partially occluded labels."
+      }
+    }
+  ],
+  "fields": {
+    "product_name": {
+      "field_name": "product_name",
+      "value": "SAMPLE BALANCED NPK 19-19-19 (Synthetic Mock)",
+      "status": "READ_OK",
+      "source_quotation": "PRODUCT: SAMPLE BALANCED NPK 19-19-19",
+      "source_image_id": "mock_fert_front",
+      "source_page": 1,
+      "bounding_boxes": [],
+      "ocr_word_ids": [],
+      "ocr_confidence": 91.0,
+      "validation_notes": ["Synthetic mock fixture for Stage 1 UI verification."],
+      "candidate_values": [],
+      "recommended_action": "Matches scanned text. Not independently verified."
+    },
+    "npk_grade": {
+      "field_name": "npk_grade",
+      "value": "19-19-19",
+      "status": "READ_OK",
+      "source_quotation": "NPK Grade: 19-19-19 Water Soluble",
+      "source_image_id": "mock_fert_front",
+      "source_page": 1,
+      "bounding_boxes": [],
+      "ocr_word_ids": [],
+      "ocr_confidence": 93.0,
+      "validation_notes": [],
+      "candidate_values": [],
+      "recommended_action": "Matches scanned text. Not independently verified."
+    },
+    "storage_instruction": {
+      "field_name": "storage_instruction",
+      "value": "Store in a cool, dry place away from direct sunlight and moisture.",
+      "status": "READ_OK",
+      "source_quotation": "Storage: Store in a cool, dry place away from direct sunlight and moisture.",
+      "source_image_id": "mock_fert_front",
+      "source_page": 1,
+      "bounding_boxes": [],
+      "ocr_word_ids": [],
+      "ocr_confidence": 88.5,
+      "validation_notes": [],
+      "candidate_values": [],
+      "recommended_action": "Matches scanned text. Not independently verified."
+    }
+  },
+  "raw_ocr_text": "PRODUCT: SAMPLE BALANCED NPK 19-19-19\nNPK Grade: 19-19-19 Water Soluble\nStorage: Store in a cool, dry place away from direct sunlight and moisture.",
+  "warnings": ["Synthetic mock scan loaded for demonstration."],
+  "conflicts_detected": 0,
+  "created_at": "2026-12-16T00:00:00+00:00"
+}
