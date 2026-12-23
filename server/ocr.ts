@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { createWorker, PSM } from 'tesseract.js';
 import { extractPdfText } from './pdfText.js';
@@ -25,7 +26,8 @@ export interface UploadedSideInput {
   originalPdf?: Buffer;
 }
 
-const TESSDATA_CACHE_DIR = path.resolve('.tessdata-cache');
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TESSDATA_CACHE_DIR = path.join(REPO_ROOT, '.tessdata-cache');
 
 let lastOcrTest = { passed: false, detail: 'OCR recognition has not yet been tested.' };
 

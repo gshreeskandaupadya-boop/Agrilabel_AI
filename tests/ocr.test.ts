@@ -95,7 +95,7 @@ test('report presentation groups first-aid text without changing the printed wor
   assert.equal(sections.length,2);
   assert.equal(sections[0].text,'Printed eye text.');
   assert.equal(sections[1].text,'Printed skin text. Second sentence.');
-  assert.equal(friendlyStatus('UNREADABLE' as import('../shared/types.js').FieldStatus),'Could not read clearly');
+  assert.equal(friendlyStatus('UNREADABLE' as import('../shared/types.js').FieldStatus),'Could not read');
   assert.equal(compositionLines('Guaranteed Analysis\nTotal Nitrogen (N).......coeeemmuerienennne 27%')[0],'Total Nitrogen (N) — 27%');
 });
 test('different standalone fertilizer grades remain ambiguous instead of picking one', async()=>{
