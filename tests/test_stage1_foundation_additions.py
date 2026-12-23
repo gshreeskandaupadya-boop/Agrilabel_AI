@@ -25,23 +25,37 @@ def test_confirmed_values_require_evidence():
     word = OCRWordEvidence(word_id='w1', text='Example', source_image_id='front')
     assert word.bounding_box is None and word.confidence is None
 
+def _has_banner(app: AppTest) -> bool:
+    return any(MANDATORY_SAFETY_BANNER in getattr(h, 'body', '') for h in app.get('html'))
+
+
 def test_banner_and_navigation_every_page():
     app = AppTest.from_file(str(ROOT / 'app.py')).run(timeout=30)
-    for page in ('Home', 'Scan Label', 'Safety Report', 'Ask AgriLabel', 'Scan History', 'Help & About'):
-        app.button(key=f'nav_{page}').click().run(timeout=30)
-        assert not app.exception, page
-        assert any(MANDATORY_SAFETY_BANNER in w.value for w in app.warning), page
-    app.selectbox[0].set_value('ಕನ್ನಡ (Kannada)').run(timeout=30)
+    assert not app.exception and _has_banner(app), 'welcome'
+    app.button(key='welcome_continue').click().run(timeout=30)
+    assert not app.exception and _has_banner(app), 'login'
+    app.button(key='login_guest_btn').click().run(timeout=30)
+    assert not app.exception and _has_banner(app), 'home'
+    for key in ('rail_home', 'rail_add_photos', 'rail_report', 'rail_ask', 'rail_history', 'rail_settings', 'rail_help'):
+        app.button(key=key).click().run(timeout=30)
+        assert not app.exception, key
+        assert _has_banner(app), key
+    app.button(key='rail_settings').click().run(timeout=30)
+    app.button(key='settings_lang_kn').click().run(timeout=30)
     assert not app.exception
-    assert any(MANDATORY_SAFETY_BANNER in w.value for w in app.warning)
+    assert _has_banner(app)
+
 
 def test_session_upload_retained_on_navigation():
     app = AppTest.from_file(str(ROOT / 'app.py')).run(timeout=30)
-    app.session_state['front_saved_upload'] = ((ROOT / 'tests/fixtures/synthetic_clean.png').read_bytes(), 'synthetic_clean.png')
-    app.button(key='nav_Scan Label').click().run(timeout=30)
+    app.button(key='welcome_continue').click().run(timeout=30)
+    app.button(key='login_guest_btn').click().run(timeout=30)
+    app.session_state['front_photo_bytes'] = (ROOT / 'tests/fixtures/synthetic_clean.png').read_bytes()
+    app.session_state['front_photo_name'] = 'synthetic_clean.png'
+    app.button(key='rail_add_photos').click().run(timeout=30)
     assert not app.exception
-    app.button(key='nav_Home').click().run(timeout=30)
-    app.button(key='nav_Scan Label').click().run(timeout=30)
-    assert app.session_state['front_saved_upload'][1] == 'synthetic_clean.png'
-    app.button(key='front_remove_upload').click().run(timeout=30)
-    assert app.session_state['front_saved_upload'] is None
+    app.button(key='rail_home').click().run(timeout=30)
+    app.button(key='rail_add_photos').click().run(timeout=30)
+    assert app.session_state['front_photo_name'] == 'synthetic_clean.png'
+    app.button(key='drop_rm_front').click().run(timeout=30)
+    assert app.session_state['front_photo_bytes'] is None

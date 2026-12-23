@@ -1,0 +1,43 @@
+"""Offline local profile storage with salted PBKDF2 PIN hashing and lockout."""
+
+from agrilabel.profiles.store import (
+    DEFAULT_PROFILES_DIR,
+    PBKDF2_ITERATIONS,
+    PIN_LOCKOUT_MAX_ATTEMPTS,
+    PIN_LOCKOUT_SECONDS,
+    AuthResult,
+    ProfileSummary,
+    authenticate_profile,
+    change_profile_pin,
+    count_profile_scans,
+    create_profile,
+    delete_profile,
+    get_profile_summary,
+    hash_pin,
+    is_valid_pin,
+    list_profiles,
+    profile_db_path,
+    update_profile_prefs,
+    verify_pin_hash,
+)
+
+__all__ = [
+    "DEFAULT_PROFILES_DIR",
+    "PBKDF2_ITERATIONS",
+    "PIN_LOCKOUT_MAX_ATTEMPTS",
+    "PIN_LOCKOUT_SECONDS",
+    "AuthResult",
+    "ProfileSummary",
+    "authenticate_profile",
+    "change_profile_pin",
+    "count_profile_scans",
+    "create_profile",
+    "delete_profile",
+    "get_profile_summary",
+    "hash_pin",
+    "is_valid_pin",
+    "list_profiles",
+    "profile_db_path",
+    "update_profile_prefs",
+    "verify_pin_hash",
+]

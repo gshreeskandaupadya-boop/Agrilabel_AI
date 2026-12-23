@@ -7,7 +7,8 @@ from agrilabel.presentation import TextPage, build_report, synthetic_demo, repor
 from agrilabel.ocr.scanner import OCRScanResult, OCRSourceResult, OCRWordResult
 from agrilabel.schemas import ProductCategory, FieldStatus, QualityReport
 from agrilabel.qa import answer_label_question
-from agrilabel.export import export_json_bytes, export_csv_bytes, export_text_summary_bytes
+from agrilabel.export import export_pdf_bytes
+import pymupdf
 
 
 def test_demo_runs_extraction_without_fabricated_ocr():
@@ -72,45 +73,64 @@ def test_bad_quality_refuses_report():
 
 def test_exports_mark_synthetic_and_include_supplementary_fields():
     report = synthetic_demo(ProductCategory.PESTICIDE)
-    exported = json.loads(export_json_bytes(report))
-    assert 'live OCR was bypassed' in exported['report_disclaimer']
-    assert b'manufacturer' in export_csv_bytes(report)
-    assert b'live OCR was bypassed' in export_text_summary_bytes(report)
+    pdf_data = export_pdf_bytes(report, is_synthetic=True)
+    assert pdf_data.startswith(b'%PDF-')
+    doc = pymupdf.open(stream=pdf_data, filetype='pdf')
+    text = '\n'.join(page.get_text() for page in doc)
+    doc.close()
+    assert 'live OCR was bypassed' in text
+    assert 'Manufacturer' in text
+    assert 'Follow the label and consult an agri officer.' in text
+    assert 'Not an official agricultural safety certificate' in text
 
 
 def test_sample_demo_app_navigation_and_language():
     root = Path(__file__).resolve().parents[1]
     app = AppTest.from_file(str(root / 'app.py')).run(timeout=30)
-    app.button(key='home_cta_demo').click().run(timeout=30)
     assert not app.exception
-    assert app.session_state['scan_result'].scan_id.startswith('synthetic-')
-    assert any('live OCR was bypassed' in w.value for w in app.warning)
-    app.button(key='nav_Ask AgriLabel').click().run(timeout=30)
+    # Welcome -> Login -> Guest -> Home
+    app.button(key='welcome_continue').click().run(timeout=30)
+    app.button(key='login_guest_btn').click().run(timeout=30)
     assert not app.exception
-    app.button(key='chip_What is the active ingredient?').click().run(timeout=30)
+    assert app.session_state['screen'] == 'home'
+    # Try synthetic sample report
+    app.button(key='home_try_sample').click().run(timeout=30)
     assert not app.exception
-    assert app.session_state['qa_answer'].source_quotation == 'Active Ingredient: Fictional Placeholder'
-    app.selectbox[0].set_value('ಕನ್ನಡ (Kannada)').run(timeout=30)
+    assert app.session_state['screen'] == 'report'
+    assert app.session_state['active_scan'].scan_id.startswith('synthetic-')
+    assert app.session_state['is_synthetic_demo'] is True
+    # Ask screen + active ingredient chip
+    app.button(key='rail_ask').click().run(timeout=30)
     assert not app.exception
+    app.button(key='ask_chip_active').click().run(timeout=30)
+    assert not app.exception
+    assert app.session_state['qa_history'][-1]['r'].source_quotation == 'Active Ingredient: Fictional Placeholder'
+    # Settings -> Kannada
+    app.button(key='rail_settings').click().run(timeout=30)
+    assert not app.exception
+    app.button(key='settings_lang_kn').click().run(timeout=30)
+    assert not app.exception
+    assert app.session_state['language'] == 'kn'
 
 
 def test_session_history_save_search_open_and_confirm_delete():
     root = Path(__file__).resolve().parents[1]
     app = AppTest.from_file(str(root / 'app.py')).run(timeout=30)
-    app.button(key='home_cta_demo').click().run(timeout=30)
-    scan_id = app.session_state['scan_result'].scan_id
-    save = next(button for button in app.button if 'Save' in button.label and 'history' in button.label.lower())
-    save.click().run(timeout=30)
-    app.button(key='nav_Scan History').click().run(timeout=30)
-    app.text_input(key='hist_search_q').set_value('Educational Sample').run(timeout=30)
-    assert app.button(key=f'open_{scan_id}')
-    app.button(key=f'open_{scan_id}').click().run(timeout=30)
-    assert app.session_state['scan_result'].scan_id == scan_id
-    app.button(key='nav_Scan History').click().run(timeout=30)
-    app.checkbox(key=f'confirm_delete_{scan_id}').check().run(timeout=30)
-    app.button(key=f'delete_{scan_id}').click().run(timeout=30)
+    app.button(key='welcome_continue').click().run(timeout=30)
+    app.button(key='login_guest_btn').click().run(timeout=30)
+    app.button(key='home_try_sample').click().run(timeout=30)
+    scan_id = app.session_state['active_scan'].scan_id
+    # Completed scan is auto-saved into guest temporary SQLite DB.
+    app.button(key='rail_history').click().run(timeout=30)
+    app.text_input(key='history_query').set_value('Educational Sample').run(timeout=30)
+    assert app.button(key=f'h_open_{scan_id}')
+    app.button(key=f'h_open_{scan_id}').click().run(timeout=30)
+    assert app.session_state['active_scan'].scan_id == scan_id
+    app.button(key='rail_history').click().run(timeout=30)
+    app.button(key=f'h_del_{scan_id}').click().run(timeout=30)
     assert not app.exception
-    # Streamlit AppTest can retain stale nodes after a rerun; verify the underlying DB.
+    app.button(key='dlg_del_scan_confirm').click().run(timeout=30)
+    assert not app.exception
     from agrilabel.database import search_scan_history
     db_path = Path(app.session_state['history_tmpdir'].name) / 'history.sqlite3'
     assert not search_scan_history(query='Educational Sample', db_path=db_path)

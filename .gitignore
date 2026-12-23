@@ -13,6 +13,7 @@ env/
 outputs/*.db
 outputs/*.sqlite
 outputs/*.sqlite3
+outputs/profiles/
 outputs/temp_*
 *.log
 
