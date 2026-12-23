@@ -17,6 +17,10 @@ outputs/profiles/
 outputs/temp_*
 *.log
 .env
+.env.local
+.env.*.local
 *.key
 *.pem
 data/
+node_modules/
+dist/

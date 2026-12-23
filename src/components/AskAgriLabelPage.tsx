@@ -5,6 +5,7 @@ import {
   ProductCategory,
   QAResponse,
 } from '../../shared/types';
+import { isHttpMode } from '../utils/apiMode';
 import { CameraIcon, HazardIcon } from './Icons';
 
 interface AskAgriLabelPageProps {
@@ -63,9 +64,11 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
             <CameraIcon size={18} />
             <span>Scan a label</span>
           </button>
-          <button type="button" className="btn" onClick={onTryDemoAndStay}>
-            Try a sample
-          </button>
+          {!isHttpMode() && (
+            <button type="button" className="btn" onClick={onTryDemoAndStay}>
+              Try a sample
+            </button>
+          )}
         </div>
       </div>
     );

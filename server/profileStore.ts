@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import type { DisplayLanguage } from '../shared/types.js';
+import { getDb, ObjectId } from './db.js';
 
 export const MAX_PIN_ATTEMPTS = 5;
 export const LOCKOUT_SECONDS = 60;
@@ -9,13 +8,14 @@ const PBKDF2_ITERATIONS = 200_000;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface StoredProfile {
+  _id?: ObjectId;
   profile_id: string;
   name: string;
   language: DisplayLanguage;
   pin_salt: string;
   pin_hash: string;
   failed_attempts: number;
-  locked_until: number; // epoch ms
+  locked_until: number;
   created_at: string;
   last_scan_at: string | null;
 }
@@ -39,21 +39,6 @@ export function isValidProfileId(id: string): boolean {
   return UUID_V4_RE.test(id);
 }
 
-function dataRoot(): string {
-  return process.env.AGRILABEL_DATA_DIR || path.resolve('data');
-}
-
-function profilesFile(): string {
-  return path.join(dataRoot(), 'profiles.json');
-}
-
-export function profileHistoryFile(profileId: string): string {
-  if (!isValidProfileId(profileId)) {
-    throw new Error('Invalid profile identifier.');
-  }
-  return path.join(dataRoot(), 'profiles', `${profileId}.json`);
-}
-
 function hashPin(pin: string, saltHex: string): string {
   const salt = Buffer.from(saltHex, 'hex');
   return crypto.pbkdf2Sync(pin, salt, PBKDF2_ITERATIONS, 32, 'sha256').toString('hex');
@@ -64,34 +49,6 @@ function verifyHash(pin: string, saltHex: string, expectedHex: string): boolean 
   const expected = Buffer.from(expectedHex, 'hex');
   if (actual.length !== expected.length) return false;
   return crypto.timingSafeEqual(actual, expected);
-}
-
-function loadProfiles(): StoredProfile[] {
-  const file = profilesFile();
-  if (!fs.existsSync(file)) return [];
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(
-      (p): p is StoredProfile =>
-        p &&
-        typeof p.profile_id === 'string' &&
-        isValidProfileId(p.profile_id) &&
-        typeof p.name === 'string' &&
-        typeof p.pin_salt === 'string' &&
-        typeof p.pin_hash === 'string'
-    );
-  } catch {
-    return [];
-  }
-}
-
-function saveProfiles(profiles: StoredProfile[]): void {
-  const file = profilesFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(profiles, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, file);
 }
 
 function toPublic(p: StoredProfile): PublicProfile {
@@ -119,8 +76,28 @@ function validatePin(pin: unknown): string | null {
   return /^\d{4}$/.test(str) ? str : null;
 }
 
-export function listProfiles(): PublicProfile[] {
-  return loadProfiles()
+async function profilesCol() {
+  const db = await getDb();
+  return db.collection('profiles');
+}
+
+export async function listProfiles(): Promise<PublicProfile[]> {
+  const col = await profilesCol();
+  const docs = await col.find({}).toArray();
+  const profiles = docs.map((d: any) => ({
+    _id: d._id,
+    profile_id: d.profile_id,
+    name: d.name,
+    language: d.language,
+    pin_salt: d.pin_salt,
+    pin_hash: d.pin_hash,
+    failed_attempts: d.failed_attempts || 0,
+    locked_until: d.locked_until || 0,
+    created_at: d.created_at,
+    last_scan_at: d.last_scan_at ?? null,
+  })) as StoredProfile[];
+
+  return profiles
     .map(toPublic)
     .sort((a, b) => {
       const aTime = a.last_scan_at || a.created_at;
@@ -129,17 +106,19 @@ export function listProfiles(): PublicProfile[] {
     });
 }
 
-export function getPublicProfile(profileId: string): PublicProfile | null {
+export async function getPublicProfile(profileId: string): Promise<PublicProfile | null> {
   if (!isValidProfileId(profileId)) return null;
-  const found = loadProfiles().find((p) => p.profile_id === profileId);
-  return found ? toPublic(found) : null;
+  const col = await profilesCol();
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) return null;
+  return toPublic(doc as any as StoredProfile);
 }
 
-export function createProfile(input: {
+export async function createProfile(input: {
   name: unknown;
   pin: unknown;
   language?: unknown;
-}): { ok: true; profile: PublicProfile } | { ok: false; error: string } {
+}): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string }> {
   const name = String(input.name ?? '').trim().replace(/\s+/g, ' ');
   if (!name || name.length > 40) {
     return { ok: false, error: 'Enter a name between 1 and 40 characters.' };
@@ -148,8 +127,9 @@ export function createProfile(input: {
   if (!pin) {
     return { ok: false, error: 'Enter a 4-digit PIN using numbers only.' };
   }
-  const profiles = loadProfiles();
-  if (profiles.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+  const col = await profilesCol();
+  const existing = await col.findOne({ name: { $regex: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
+  if (existing) {
     return { ok: false, error: 'A profile with this name already exists on this device.' };
   }
   const saltHex = crypto.randomBytes(16).toString('hex');
@@ -164,12 +144,11 @@ export function createProfile(input: {
     created_at: new Date().toISOString(),
     last_scan_at: null,
   };
-  profiles.push(created);
-  saveProfiles(profiles);
+  await col.insertOne(created as any);
   return { ok: true, profile: toPublic(created) };
 }
 
-export function verifyProfilePin(profileId: string, rawPin: unknown): VerifyPinResult {
+export async function verifyProfilePin(profileId: string, rawPin: unknown): Promise<VerifyPinResult> {
   if (!isValidProfileId(profileId)) {
     return { ok: false, code: 'not_found', message: 'Profile not found.' };
   }
@@ -177,13 +156,13 @@ export function verifyProfilePin(profileId: string, rawPin: unknown): VerifyPinR
   if (!pin) {
     return { ok: false, code: 'invalid_pin', message: 'Enter all 4 digits of your PIN.' };
   }
-  const profiles = loadProfiles();
-  const idx = profiles.findIndex((p) => p.profile_id === profileId);
-  if (idx < 0) {
+  const col = await profilesCol();
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) {
     return { ok: false, code: 'not_found', message: 'Profile not found.' };
   }
 
-  const profile = profiles[idx];
+  const profile = doc as any as StoredProfile;
   const now = Date.now();
   if (profile.locked_until && profile.locked_until > now) {
     const secs = Math.ceil((profile.locked_until - now) / 1000);
@@ -196,17 +175,17 @@ export function verifyProfilePin(profileId: string, rawPin: unknown): VerifyPinR
     };
   }
 
-  // Clear expired lockout window before checking attempt count
+  // Clear expired lockout
   if (profile.locked_until && profile.locked_until <= now) {
     profile.failed_attempts = 0;
     profile.locked_until = 0;
   }
 
   if (verifyHash(pin, profile.pin_salt, profile.pin_hash)) {
-    profile.failed_attempts = 0;
-    profile.locked_until = 0;
-    profiles[idx] = profile;
-    saveProfiles(profiles);
+    await col.updateOne(
+      { profile_id: profileId },
+      { $set: { failed_attempts: 0, locked_until: 0 } }
+    );
     return { ok: true, profile: toPublic(profile) };
   }
 
@@ -214,8 +193,10 @@ export function verifyProfilePin(profileId: string, rawPin: unknown): VerifyPinR
   profile.failed_attempts = nextAttempts;
   if (nextAttempts >= MAX_PIN_ATTEMPTS) {
     profile.locked_until = now + LOCKOUT_SECONDS * 1000;
-    profiles[idx] = profile;
-    saveProfiles(profiles);
+    await col.updateOne(
+      { profile_id: profileId },
+      { $set: { failed_attempts: nextAttempts, locked_until: profile.locked_until } }
+    );
     return {
       ok: false,
       code: 'locked',
@@ -226,8 +207,10 @@ export function verifyProfilePin(profileId: string, rawPin: unknown): VerifyPinR
   }
 
   const remaining = MAX_PIN_ATTEMPTS - nextAttempts;
-  profiles[idx] = profile;
-  saveProfiles(profiles);
+  await col.updateOne(
+    { profile_id: profileId },
+    { $set: { failed_attempts: nextAttempts } }
+  );
   return {
     ok: false,
     code: 'wrong_pin',
@@ -236,64 +219,58 @@ export function verifyProfilePin(profileId: string, rawPin: unknown): VerifyPinR
   };
 }
 
-export function updateProfilePin(
+export async function updateProfilePin(
   profileId: string,
   currentPin: unknown,
   newPin: unknown
-): VerifyPinResult {
-  const checked = verifyProfilePin(profileId, currentPin);
+): Promise<VerifyPinResult> {
+  const checked = await verifyProfilePin(profileId, currentPin);
   if (!checked.ok) return checked;
   const nextPin = validatePin(newPin);
   if (!nextPin) {
     return { ok: false, code: 'invalid_pin', message: 'New PIN must be 4 digits.' };
   }
-  const profiles = loadProfiles();
-  const idx = profiles.findIndex((p) => p.profile_id === profileId);
-  if (idx < 0) {
-    return { ok: false, code: 'not_found', message: 'Profile not found.' };
-  }
+  const col = await profilesCol();
   const saltHex = crypto.randomBytes(16).toString('hex');
-  profiles[idx] = {
-    ...profiles[idx],
-    pin_salt: saltHex,
-    pin_hash: hashPin(nextPin, saltHex),
-    failed_attempts: 0,
-    locked_until: 0,
-  };
-  saveProfiles(profiles);
-  return { ok: true, profile: toPublic(profiles[idx]) };
+  await col.updateOne(
+    { profile_id: profileId },
+    { $set: { pin_salt: saltHex, pin_hash: hashPin(nextPin, saltHex), failed_attempts: 0, locked_until: 0 } }
+  );
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) return { ok: false, code: 'not_found', message: 'Profile not found.' };
+  return { ok: true, profile: toPublic(doc as any as StoredProfile) };
 }
 
-export function updateProfileLanguage(profileId: string, language: unknown): PublicProfile | null {
+export async function updateProfileLanguage(profileId: string, language: unknown): Promise<PublicProfile | null> {
   if (!isValidProfileId(profileId)) return null;
-  const profiles = loadProfiles();
-  const idx = profiles.findIndex((p) => p.profile_id === profileId);
-  if (idx < 0) return null;
-  profiles[idx] = { ...profiles[idx], language: cleanLanguage(language) };
-  saveProfiles(profiles);
-  return toPublic(profiles[idx]);
+  const col = await profilesCol();
+  const result = await col.updateOne(
+    { profile_id: profileId },
+    { $set: { language: cleanLanguage(language) } }
+  );
+  if (result.matchedCount === 0) return null;
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) return null;
+  return toPublic(doc as any as StoredProfile);
 }
 
-export function touchProfileLastScan(profileId: string, isoDate: string | null): void {
+export async function touchProfileLastScan(profileId: string, isoDate: string | null): Promise<void> {
   if (!isValidProfileId(profileId)) return;
-  const profiles = loadProfiles();
-  const idx = profiles.findIndex((p) => p.profile_id === profileId);
-  if (idx < 0) return;
-  profiles[idx] = { ...profiles[idx], last_scan_at: isoDate };
-  saveProfiles(profiles);
+  const col = await profilesCol();
+  await col.updateOne(
+    { profile_id: profileId },
+    { $set: { last_scan_at: isoDate } }
+  );
 }
 
-export function deleteProfile(profileId: string): boolean {
+export async function deleteProfile(profileId: string): Promise<boolean> {
   if (!isValidProfileId(profileId)) return false;
-  const profiles = loadProfiles();
-  const remaining = profiles.filter((p) => p.profile_id !== profileId);
-  if (remaining.length === profiles.length) return false;
-  saveProfiles(remaining);
-  try {
-    const hFile = profileHistoryFile(profileId);
-    if (fs.existsSync(hFile)) fs.unlinkSync(hFile);
-  } catch {
-    // Ignore missing history file cleanup errors
-  }
-  return true;
+  const col = await profilesCol();
+  const result = await col.deleteOne({ profile_id: profileId });
+  return result.deletedCount > 0;
+}
+
+export function profileHistoryFile(_profileId: string): string {
+  // Stub kept for backward compatibility — MongoDB replaces file storage.
+  return '';
 }

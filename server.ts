@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadEnvFile } from 'node:process';
 import express from 'express';
+import cors from 'cors';
 import multer from 'multer';
 import { aiStatus, testAI } from "./server/aiClient.js";
 import { assistScan } from "./server/hybridVision.js";
@@ -32,6 +33,8 @@ import {
   appendHistoryQa,
   clearHistoryQa,
   searchScanHistory,
+  syncPush,
+  syncPull,
 } from './server/historyStore.js';
 import {
   createProfile,
@@ -43,21 +46,24 @@ import {
   updateProfilePin,
   verifyProfilePin,
 } from './server/profileStore.js';
+import {
+  authenticateAdmin,
+  requireAuth,
+  optionalAuth,
+} from './server/auth.js';
+import {
+  uploadPhoto,
+  listPhotosForScan,
+  downloadPhoto,
+  deletePhotosForScan,
+} from './server/photoStore.js';
+import { getDb } from './server/db.js';
 
 if (fs.existsSync('.env')) loadEnvFile('.env');
 const PORT = Number(process.env.PORT || 3000);
-const HOST = process.env.HOST || '127.0.0.1';
+const HOST = '0.0.0.0';
+const CLIENT_ORIGIN = (process.env.CLIENT_ORIGIN || '').trim();
 const isProduction = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
-
-function resolveProfileScope(req: express.Request): { mode: 'guest' | 'profile' | 'legacy'; profileId?: string } {
-  const raw = String(req.headers['x-profile-id'] ?? req.query.profile_id ?? req.body?.profile_id ?? '').trim();
-  if (!raw) return { mode: 'legacy' };
-  if (raw === 'guest') return { mode: 'guest' };
-  if (isValidProfileId(raw) && getPublicProfile(raw)) {
-    return { mode: 'profile', profileId: raw };
-  }
-  return { mode: 'guest' };
-}
 
 // Session OCR cache keyed by SHA-256 of inputs, settings, and rotations
 const ocrSessionCache = new Map<string, ScanApiResponse>();
@@ -70,24 +76,73 @@ const upload = multer({
   },
 });
 
+function corsOrigin(): string | boolean {
+  if (!CLIENT_ORIGIN) return true; // Dev mode: allow all
+  return CLIENT_ORIGIN;
+}
+
+async function resolveProfileScope(req: express.Request): Promise<{ mode: 'guest' | 'profile' | 'legacy'; profileId?: string }> {
+  const raw = String(req.headers['x-profile-id'] ?? req.query.profile_id ?? req.body?.profile_id ?? '').trim();
+  if (!raw) return { mode: 'legacy' };
+  if (raw === 'guest') return { mode: 'guest' };
+  if (isValidProfileId(raw)) {
+    const profile = await getPublicProfile(raw);
+    if (profile) return { mode: 'profile', profileId: raw };
+  }
+  return { mode: 'guest' };
+}
+
 async function startServer() {
+  // Ensure MongoDB connection on startup
+  try {
+    await getDb();
+    console.log('✓ Connected to MongoDB');
+  } catch (err) {
+    console.error('✗ MongoDB connection failed:', err);
+    process.exit(1);
+  }
+
   const app = express();
+  
+  // CORS — allow only CLIENT_ORIGIN in production, all in dev
+  app.use(cors({
+    origin: corsOrigin(),
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-profile-id'],
+  }));
+
   app.use(express.json({ limit: '10mb' }));
 
   // Serve bundled demo & fixture assets
   app.use('/assets', express.static(path.resolve('public/assets')));
 
+  // ---- Health check ----
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', ai_provider: aiStatus().enabled ? aiStatus().provider : 'none', ai: aiStatus() });
   });
 
-  // ---- Local device profiles (PIN-separated, no internet/email/phone) ----
-  app.get('/api/profiles', (_req, res) => {
-    return res.json({ profiles: listProfiles() });
+  // ---- Auth routes (no auth required) ----
+  app.post('/api/auth/login', async (req, res) => {
+    const { username, password } = req.body || {};
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password are required.' });
+    }
+    const result = await authenticateAdmin(username, password);
+    if (!result) {
+      return res.status(401).json({ error: 'Invalid credentials.' });
+    }
+    return res.json(result);
   });
 
-  app.post('/api/profiles', (req, res) => {
-    const result = createProfile({
+  // ---- Profile routes (no auth required — local device profiles) ----
+  app.get('/api/profiles', async (_req, res) => {
+    const profiles = await listProfiles();
+    return res.json({ profiles });
+  });
+
+  app.post('/api/profiles', async (req, res) => {
+    const result = await createProfile({
       name: req.body?.name,
       pin: req.body?.pin,
       language: req.body?.language,
@@ -98,9 +153,9 @@ async function startServer() {
     return res.status(201).json({ profile: result.profile });
   });
 
-  app.post('/api/profiles/login', (req, res) => {
+  app.post('/api/profiles/login', async (req, res) => {
     const profileId = String(req.body?.profile_id ?? '');
-    const result = verifyProfilePin(profileId, req.body?.pin);
+    const result = await verifyProfilePin(profileId, req.body?.pin);
     if (!result.ok) {
       const status =
         result.code === 'locked'
@@ -120,8 +175,9 @@ async function startServer() {
     return res.json({ profile: result.profile });
   });
 
-  app.patch('/api/profiles/:profileId/pin', (req, res) => {
-    const result = updateProfilePin(req.params.profileId, req.body?.current_pin, req.body?.new_pin);
+  app.patch('/api/profiles/:profileId/pin', async (req, res) => {
+    const profileId = String(req.params.profileId);
+    const result = await updateProfilePin(profileId, req.body?.current_pin, req.body?.new_pin);
     if (!result.ok) {
       const status =
         result.code === 'locked'
@@ -141,37 +197,41 @@ async function startServer() {
     return res.json({ profile: result.profile });
   });
 
-  app.patch('/api/profiles/:profileId/language', (req, res) => {
-    const updated = updateProfileLanguage(req.params.profileId, req.body?.language);
+  app.patch('/api/profiles/:profileId/language', async (req, res) => {
+    const profileId = String(req.params.profileId);
+    const updated = await updateProfileLanguage(profileId, req.body?.language);
     if (!updated) {
       return res.status(404).json({ error: 'Profile not found.' });
     }
     return res.json({ profile: updated });
   });
 
-  app.delete('/api/profiles/:profileId', (req, res) => {
-    const id = req.params.profileId;
-    const deleted = deleteProfile(id);
-    clearHistoryCacheForProfile(id);
+  app.delete('/api/profiles/:profileId', async (req, res) => {
+    const id = String(req.params.profileId);
+    const deleted = await deleteProfile(id);
+    await clearHistoryCacheForProfile(id);
     if (!deleted) {
       return res.status(404).json({ error: 'Profile not found.' });
     }
     return res.json({ deleted: true });
   });
 
-  app.post('/api/ai/test',async (_req,res)=>{res.json(await testAI());});
+  // ---- Protected routes (require Bearer token) ----
+  app.post('/api/ai/test', requireAuth, async (_req, res) => {
+    res.json(await testAI());
+  });
 
-  app.get('/api/diagnostics', (_req, res) => {
+  app.get('/api/diagnostics', requireAuth, (_req, res) => {
     const diag = getOcrDiagnostics(['eng', 'hin', 'kan']);
     res.json(diag);
   });
 
-  app.post('/api/diagnostics/refresh', (_req, res) => {
+  app.post('/api/diagnostics/refresh', requireAuth, (_req, res) => {
     const diag = getOcrDiagnostics(['eng', 'hin', 'kan']);
     res.json(diag);
   });
 
-  app.post('/api/preview', upload.single('file'), async (req, res) => {
+  app.post('/api/preview', requireAuth, upload.single('file'), async (req, res) => {
     try {
       const file = req.file;
       if (!file) {
@@ -200,7 +260,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/demo', (req, res) => {
+  app.post('/api/demo', requireAuth, (req, res) => {
     const categoryRaw = String(req.body?.category || 'pesticide').toLowerCase();
     const category =
       categoryRaw === 'fertilizer' ? ProductCategory.FERTILIZER : ProductCategory.PESTICIDE;
@@ -219,6 +279,7 @@ async function startServer() {
 
   app.post(
     '/api/scan',
+    requireAuth,
     upload.fields([
       { name: 'front_files', maxCount: 5 },
       { name: 'back_files', maxCount: 5 },
@@ -274,7 +335,7 @@ async function startServer() {
           : null;
 
         const diag = getOcrDiagnostics(['eng', 'hin', 'kan']);
-        const useAI=String(req.body.use_ai??"true")!=="false";
+        const useAI = String(req.body.use_ai ?? "true") !== "false";
         const cacheKey = buildScanKey(
           frontInput,
           backInput,
@@ -282,14 +343,14 @@ async function startServer() {
           ocrLangs,
           [frontRot, backRot],
           diag.version
-        )+JSON.stringify({useAI,...aiStatus()});
+        ) + JSON.stringify({ useAI, ...aiStatus() });
 
-        const scope = resolveProfileScope(req);
+        const scope = await resolveProfileScope(req);
         const cached = ocrSessionCache.get(cacheKey);
         if (cached) {
           const updatedScan: LabelScanResult = { ...cached.scan_result, language };
           if (scope.mode !== 'guest') {
-            insertScanSummary(updatedScan, cached.thumbnails, scope.profileId);
+            await insertScanSummary(updatedScan, cached.thumbnails, scope.profileId);
           }
           return res.json({ ...cached, scan_result: updatedScan });
         }
@@ -301,8 +362,21 @@ async function startServer() {
           ocrLangs
         );
 
-        const thumbnails: Record<string, { dataUrl: string; width: number; height: number }> =
-          {};
+        // Store photos in GridFS
+        const photoIds: string[] = [];
+        for (const page of loadedPages) {
+          const stored = await uploadPhoto({
+            buffer: page.buffer,
+            filename: page.image_id,
+            contentType: 'image/jpeg',
+            scanId: ocrResult.scan_id,
+            side: page.side as 'front' | 'back',
+            page: page.page,
+          });
+          photoIds.push(stored.fileId);
+        }
+
+        const thumbnails: Record<string, { dataUrl: string; width: number; height: number }> = {};
         for (const page of loadedPages) {
           thumbnails[page.image_id] = await makeThumbnailDataUrl(
             page.buffer,
@@ -321,15 +395,14 @@ async function startServer() {
             is_non_agricultural_warning: isNonAg,
           };
           if (scope.mode !== 'guest') {
-            insertScanSummary(report, thumbnails, scope.profileId);
+            await insertScanSummary(report, thumbnails, scope.profileId);
           }
           if (report.ai_analysis?.mode !== 'fallback') {
             if (ocrSessionCache.size >= 30) ocrSessionCache.delete(ocrSessionCache.keys().next().value!);
             ocrSessionCache.set(cacheKey, responsePayload);
           }
-          return res.json(responsePayload);
+          return res.json({ ...responsePayload, photoIds });
         } catch (reportErr) {
-          // Return OCR diagnostics alongside the refusal error so the user can inspect why!
           return res.status(422).json({
             error:
               reportErr instanceof Error
@@ -349,33 +422,33 @@ async function startServer() {
     }
   );
 
-  app.post('/api/qa', async (req, res) => {
-    const scope = resolveProfileScope(req);
+  app.post('/api/qa', requireAuth, async (req, res) => {
+    const scope = await resolveProfileScope(req);
     const question = String(req.body?.question ?? '');
     const supplied = req.body?.scan as LabelScanResult | undefined;
     const scanId = String(req.body?.scan_id ?? supplied?.scan_id ?? '');
     const scan =
-      (scope.mode !== 'guest' ? loadScanById(scanId, scope.profileId) : null) ?? supplied;
+      (scope.mode !== 'guest' ? await loadScanById(scanId, scope.profileId) : null) ?? supplied;
     const uiLanguage = String(req.body?.ui_language || 'en');
     if (!scan || !scan.scan_id) {
       return res.status(400).json({ error: 'Active scan is required for Q&A.' });
     }
     const answer = await answerWithAI(question, scan, uiLanguage, req.body?.use_ai !== false);
     if (scope.mode !== 'guest') {
-      appendHistoryQa(scan.scan_id, answer, scope.profileId);
+      await appendHistoryQa(scan.scan_id, answer, scope.profileId);
     }
     return res.json(answer);
   });
 
-  app.get('/api/history', (req, res) => {
-    const scope = resolveProfileScope(req);
+  app.get('/api/history', requireAuth, async (req, res) => {
+    const scope = await resolveProfileScope(req);
     if (scope.mode === 'guest') {
       return res.json({ entries: [] });
     }
     const query = String(req.query.q ?? '');
     const category = String(req.query.category ?? 'all');
     const datePrefix = String(req.query.date ?? '');
-    const entries = searchScanHistory({
+    const entries = await searchScanHistory({
       query,
       category,
       datePrefix,
@@ -385,8 +458,8 @@ async function startServer() {
     return res.json({ entries });
   });
 
-  app.post('/api/history', (req, res) => {
-    const scope = resolveProfileScope(req);
+  app.post('/api/history', requireAuth, async (req, res) => {
+    const scope = await resolveProfileScope(req);
     if (scope.mode === 'guest') {
       return res.status(403).json({ error: 'Guest reports are temporary and are not saved.' });
     }
@@ -394,54 +467,105 @@ async function startServer() {
     if (!scan || !scan.scan_id) {
       return res.status(400).json({ error: 'Invalid scan payload.' });
     }
-    const entry = insertScanSummary(scan, req.body?.thumbnails, scope.profileId);
+    const entry = await insertScanSummary(scan, req.body?.thumbnails, scope.profileId);
     return res.json({ entry });
   });
 
-  app.get('/api/history/:scanId', (req, res) => {
-    const scope = resolveProfileScope(req);
+  app.get('/api/history/:scanId', requireAuth, async (req, res) => {
+    const scope = await resolveProfileScope(req);
     if (scope.mode === 'guest') {
       return res.status(404).json({ error: 'Guest reports are not persisted.' });
     }
-    const loaded = loadHistoryRecord(req.params.scanId, scope.profileId);
+    const scanId = String(req.params.scanId);
+    const loaded = await loadHistoryRecord(scanId, scope.profileId);
     if (!loaded) {
       return res.status(404).json({ error: 'Saved report data could not be loaded.' });
     }
     return res.json(loaded);
   });
 
-  app.delete('/api/history/:scanId/qa', (req, res) => {
-    const scope = resolveProfileScope(req);
+  app.delete('/api/history/:scanId/qa', requireAuth, async (req, res) => {
+    const scope = await resolveProfileScope(req);
+    const scanId = String(req.params.scanId);
     if (scope.mode !== 'guest') {
-      clearHistoryQa(req.params.scanId, scope.profileId);
+      await clearHistoryQa(scanId, scope.profileId);
     }
     return res.json({ ok: true });
   });
 
-  app.delete('/api/history/:scanId', (req, res) => {
-    const scope = resolveProfileScope(req);
+  app.delete('/api/history/:scanId', requireAuth, async (req, res) => {
+    const scope = await resolveProfileScope(req);
+    const scanId = String(req.params.scanId);
     if (scope.mode === 'guest') {
       return res.json({ deleted: 0 });
     }
-    const deleted = deleteScan(req.params.scanId, scope.profileId);
+    const deleted = await deleteScan(scanId, scope.profileId);
+    // Also delete associated photos from GridFS
+    await deletePhotosForScan(scanId);
     return res.json({ deleted });
   });
 
-  app.delete('/api/history', (req, res) => {
-    const scope = resolveProfileScope(req);
+  app.delete('/api/history', requireAuth, async (req, res) => {
+    const scope = await resolveProfileScope(req);
     if (scope.mode === 'guest') {
       return res.json({ deleted: 0 });
     }
-    const deleted = deleteAllHistory(scope.profileId);
+    const deleted = await deleteAllHistory(scope.profileId);
     return res.json({ deleted });
   });
 
+  // ---- Photo routes (require auth) ----
+  app.get('/api/photos/:fileId', requireAuth, async (req, res) => {
+    const fileId = String(req.params.fileId);
+    const photo = await downloadPhoto(fileId);
+    if (!photo) {
+      return res.status(404).json({ error: 'Photo not found.' });
+    }
+    res.set('Content-Type', photo.contentType);
+    res.set('Content-Disposition', `inline; filename="${photo.filename}"`);
+    return res.send(photo.buffer);
+  });
+
+  app.get('/api/scans/:scanId/photos', requireAuth, async (req, res) => {
+    const scanId = String(req.params.scanId);
+    const photos = await listPhotosForScan(scanId);
+    return res.json({ photos });
+  });
+
+  // ---- Offline sync routes (require auth) ----
+  app.post('/api/sync/push', requireAuth, async (req, res) => {
+    const { profile_id, scans } = req.body || {};
+    if (!profile_id || !Array.isArray(scans)) {
+      return res.status(400).json({ error: 'profile_id and scans[] are required.' });
+    }
+    const result = await syncPush({ profile_id, scans });
+    return res.json(result);
+  });
+
+  app.get('/api/sync/pull', requireAuth, async (req, res) => {
+    const profileId = String(req.query.profile_id ?? '');
+    if (!profileId) {
+      return res.status(400).json({ error: 'profile_id query parameter is required.' });
+    }
+    const since = req.query.since ? String(req.query.since) : undefined;
+    const records = await syncPull(profileId, since);
+    return res.json({ records });
+  });
+
+  // ---- SPA fallback ----
   if (isProduction) {
     const distDir = path.resolve('dist');
-    app.use(express.static(distDir));
-    app.get('/{*splat}', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('/{*splat}', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    } else {
+      // API-only mode (e.g. Render with frontend on Vercel)
+      app.get('/', (_req, res) => {
+        res.json({ status: 'AgriLabel AI API', version: '1.0.0' });
+      });
+    }
   } else {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -450,6 +574,7 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
+  // Error handler
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (res.headersSent) return next(err);
     if (err instanceof multer.MulterError) {
@@ -457,8 +582,14 @@ async function startServer() {
     }
     return res.status(500).json({ error: 'Request failed. Check the server terminal and retry.' });
   });
+
   app.listen(PORT, HOST, () => {
     console.log(`AgriLabel AI server running on http://${HOST}:${PORT}`);
+    if (CLIENT_ORIGIN) {
+      console.log(`CORS allowed origin: ${CLIENT_ORIGIN}`);
+    } else {
+      console.log('CORS: all origins allowed (dev mode)');
+    }
   });
 }
 

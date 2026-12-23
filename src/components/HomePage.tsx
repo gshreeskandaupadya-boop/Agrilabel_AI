@@ -6,6 +6,7 @@ import {
   ScanHistoryEntry,
 } from '../../shared/types';
 import { formatShortDate } from '../utils/resultPresentation';
+import { isHttpMode } from '../utils/apiMode';
 import { CameraIcon } from './Icons';
 import { StatusChip } from './StatusChip';
 
@@ -44,9 +45,11 @@ export const HomePage: React.FC<HomePageProps> = ({
               <CameraIcon size={18} />
               <span>Scan a label</span>
             </button>
-            <button type="button" className="btn" onClick={onRunDemo}>
-              Try a sample
-            </button>
+            {!isHttpMode() && (
+              <button type="button" className="btn" onClick={onRunDemo}>
+                Try a sample
+              </button>
+            )}
           </div>
         </div>
         <img

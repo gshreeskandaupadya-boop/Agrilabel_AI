@@ -1,5 +1,6 @@
 import React from 'react';
 import { DisplayLanguage, FieldStatus } from '../../shared/types';
+import { isHttpMode } from '../utils/apiMode';
 import { StatusChip } from './StatusChip';
 
 interface AboutPageProps {
@@ -85,9 +86,11 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onRunDemo }) => {
           <p>
             <strong>Fonts &amp; offline design:</strong> Noto Sans, Noto Sans Devanagari, and Noto Sans Kannada are bundled directly inside the app with zero external CDN requests.
           </p>
-          <button type="button" className="btn btn-small" onClick={onRunDemo}>
-            Try a sample report
-          </button>
+          {!isHttpMode() && (
+            <button type="button" className="btn btn-small" onClick={onRunDemo}>
+              Try a sample report
+            </button>
+          )}
         </div>
       </details>
     </div>
