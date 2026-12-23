@@ -1,45 +1,145 @@
-import { FieldStatus } from '../../shared/types.js';
+import { FieldStatus, LabelScanResult } from '../../shared/types.js';
 
+/**
+ * Exact UI status labels required by AgriLabel_UI_Design/UIUX_SPEC.md.
+ * Never uses green status badges or words like "verified" / "safe".
+ */
 export function friendlyStatus(status: FieldStatus): string {
   switch (status) {
-    case FieldStatus.READ_OK: return 'Text found';
-    case FieldStatus.UNREADABLE: return 'Could not read clearly';
-    case FieldStatus.AMBIGUOUS: return 'Needs confirmation';
-    case FieldStatus.CONFLICT: return 'Different readings';
-    case FieldStatus.NOT_APPLICABLE: return 'Not applicable';
-    default: return 'Not found';
+    case FieldStatus.READ_OK:
+      return 'Read from label';
+    case FieldStatus.AMBIGUOUS:
+      return 'Unclear, check bottle';
+    case FieldStatus.UNREADABLE:
+      return 'Could not read';
+    case FieldStatus.CONFLICT:
+      return 'Front and back differ';
+    case FieldStatus.NOT_APPLICABLE:
+      return 'Not applicable';
+    case FieldStatus.NOT_DETECTED:
+    default:
+      return 'Not detected by scan';
+  }
+}
+
+export function statusChipClass(status: FieldStatus): string {
+  switch (status) {
+    case FieldStatus.CONFLICT:
+    case FieldStatus.UNREADABLE:
+      return 'chip chip-danger';
+    case FieldStatus.AMBIGUOUS:
+      return 'chip chip-amber';
+    case FieldStatus.READ_OK:
+    case FieldStatus.NOT_DETECTED:
+    default:
+      return 'chip chip-slate';
   }
 }
 
 export function statusHelp(status: FieldStatus): string {
-  switch(status){
-    case FieldStatus.CONFLICT: return 'Compare the original label pages. No automatic choice was made.';
-    case FieldStatus.AMBIGUOUS: return 'Check this detail on the original printed label.';
-    case FieldStatus.UNREADABLE: return 'Upload a clear close-up of this part of the label.';
-    case FieldStatus.NOT_APPLICABLE: return 'This field is not applicable to the selected category.';
-    case FieldStatus.NOT_DETECTED: return 'The scan did not find this information. It may still exist on the label.';
-    default: return 'Read from the source. Not independently verified.';
+  switch (status) {
+    case FieldStatus.CONFLICT:
+      return 'Two pages say different things. The app does not choose between them. Look at the bottle and ask an agri officer.';
+    case FieldStatus.AMBIGUOUS:
+      return 'More than one reading, or the words were not clear. Check this detail on the original printed label.';
+    case FieldStatus.UNREADABLE:
+      return 'Could not read this part clearly. Retake a sharp, evenly lit close-up of the label.';
+    case FieldStatus.NOT_APPLICABLE:
+      return 'This field is not applicable to the selected category.';
+    case FieldStatus.NOT_DETECTED:
+      return 'The scan did not find this information. It may still be printed on the label.';
+    case FieldStatus.READ_OK:
+    default:
+      return 'Matches the scanned text. Not independently verified.';
   }
 }
 
+export function isSyntheticScan(scan: LabelScanResult | null | undefined): boolean {
+  if (!scan) return false;
+  return (
+    scan.scan_id.startsWith('synthetic-') ||
+    scan.scan_id.startsWith('mock-') ||
+    scan.warnings.some((w) => /synthetic/i.test(w))
+  );
+}
+
+export function sourceSideLabel(scan: LabelScanResult, imageId: string | null | undefined, page: number | null | undefined): string {
+  if (isSyntheticScan(scan)) return 'Sample data (no photo clip)';
+  if (!imageId) return 'Printed label';
+  const match = scan.source_images.find((s) => s.image_id === imageId);
+  if (!match) {
+    if (imageId.includes('back')) return page ? `Back of label, page ${page}` : 'Back of label';
+    return page ? `Front of label, page ${page}` : 'Front of label';
+  }
+  const sideName = match.side === 'back' ? 'Back of label' : 'Front of label';
+  return scan.source_images.filter((s) => s.side === match.side).length > 1
+    ? `${sideName}, page ${match.page}`
+    : sideName;
+}
+
+export function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return 'No scans yet';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) {
+    return `Today, ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+  }
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export function formatProfileDate(iso: string | null | undefined): string {
+  if (!iso) return 'No scans yet';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return `Last scan ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
+}
+
+export function buildPdfFilename(scan: LabelScanResult): string {
+  const rawName =
+    scan.fields.product_name?.value ||
+    scan.fields.product_identifier?.value ||
+    (scan.product_category === 'fertilizer' ? 'Fertilizer' : 'Pesticide');
+  const safe = rawName
+    .replace(/\(.*?\)/g, '')
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32) || 'Label';
+  const datePart = (scan.created_at || new Date().toISOString()).slice(0, 10);
+  return `AgriLabel_${safe}_${datePart}.pdf`;
+}
+
 /** Format only the printed text, without rewriting an instruction or adding advice. */
-export function firstAidSections(value: string): {title:string; text:string}[] {
-  const rows=value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
-  const groups:{title:string;text:string}[]=[];
-  for(const row of rows){
-    const header=/^first[ -]?aid(?: information| instructions)?\s*:\s*(.*)$/i.exec(row);
-    if(header){if(header[1]) groups.push({title:'Printed instructions',text:header[1]});continue;}
-    const match=/^(eye(?:s| contact)?|skin(?: contact)?|inhalation|ingestion|if (?:swallowed|inhaled|on skin|in eyes))\s*:\s*(.*)$/i.exec(row);
-    if(match){groups.push({title:match[1][0].toUpperCase()+match[1].slice(1),text:match[2]});}
-    else if(groups.length) groups[groups.length-1].text+=' '+row;
-    else groups.push({title:'Printed instructions',text:row});
+export function firstAidSections(value: string): { title: string; text: string }[] {
+  const rows = value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const groups: { title: string; text: string }[] = [];
+  for (const row of rows) {
+    const header = /^first[ -]?aid(?: information| instructions)?\s*:\s*(.*)$/i.exec(row);
+    if (header) {
+      if (header[1]) groups.push({ title: 'Printed instructions', text: header[1] });
+      continue;
+    }
+    const match = /^(eye(?:s| contact)?|skin(?: contact)?|inhalation|ingestion|if (?:swallowed|inhaled|on skin|in eyes))\s*:\s*(.*)$/i.exec(row);
+    if (match) {
+      groups.push({ title: match[1][0].toUpperCase() + match[1].slice(1), text: match[2] });
+    } else if (groups.length) {
+      groups[groups.length - 1].text += ' ' + row;
+    } else {
+      groups.push({ title: 'Printed instructions', text: row });
+    }
   }
   return groups;
 }
 
-export function compositionLines(value:string): string[] {
-  return value.split(/\r?\n/).map(l=>l.trim()).filter(l=>l&&!/^guaranteed analysis\s*:?$/i.test(l))
-    // OCR occasionally interprets printed dotted table leaders as letters.
-    // Only tidy a confirmed dotted leader immediately before a printed number.
-    .map(l=>l.replace(/\.{3,}[a-z.]*\s*(?=\d+(?:\.\d+)?\s*%)/gi,' — '));
+export function compositionLines(value: string): string[] {
+  return value
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^guaranteed analysis\s*:?$/i.test(l))
+    .map((l) => l.replace(/\.{3,}[a-z.]*\s*(?=\d+(?:\.\d+)?\s*%)/gi, ' — '));
 }

@@ -23,6 +23,7 @@ import { buildScanKey, getOcrDiagnostics, scanOcr, UploadedSideInput } from './s
 import { reportFromOcr, syntheticDemo } from './server/pipeline.js';
 import { answerLabelQuestion } from './server/qa.js';
 import {
+  clearHistoryCacheForProfile,
   deleteAllHistory,
   deleteScan,
   insertScanSummary,
@@ -32,10 +33,31 @@ import {
   clearHistoryQa,
   searchScanHistory,
 } from './server/historyStore.js';
+import {
+  createProfile,
+  deleteProfile,
+  getPublicProfile,
+  isValidProfileId,
+  listProfiles,
+  updateProfileLanguage,
+  updateProfilePin,
+  verifyProfilePin,
+} from './server/profileStore.js';
 
 if (fs.existsSync('.env')) loadEnvFile('.env');
 const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '127.0.0.1';
 const isProduction = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
+
+function resolveProfileScope(req: express.Request): { mode: 'guest' | 'profile' | 'legacy'; profileId?: string } {
+  const raw = String(req.headers['x-profile-id'] ?? req.query.profile_id ?? req.body?.profile_id ?? '').trim();
+  if (!raw) return { mode: 'legacy' };
+  if (raw === 'guest') return { mode: 'guest' };
+  if (isValidProfileId(raw) && getPublicProfile(raw)) {
+    return { mode: 'profile', profileId: raw };
+  }
+  return { mode: 'guest' };
+}
 
 // Session OCR cache keyed by SHA-256 of inputs, settings, and rotations
 const ocrSessionCache = new Map<string, ScanApiResponse>();
@@ -56,7 +78,85 @@ async function startServer() {
   app.use('/assets', express.static(path.resolve('public/assets')));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', ai_provider: aiStatus().enabled ? aiStatus().provider : 'none', ai:aiStatus() });
+    res.json({ status: 'ok', ai_provider: aiStatus().enabled ? aiStatus().provider : 'none', ai: aiStatus() });
+  });
+
+  // ---- Local device profiles (PIN-separated, no internet/email/phone) ----
+  app.get('/api/profiles', (_req, res) => {
+    return res.json({ profiles: listProfiles() });
+  });
+
+  app.post('/api/profiles', (req, res) => {
+    const result = createProfile({
+      name: req.body?.name,
+      pin: req.body?.pin,
+      language: req.body?.language,
+    });
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error });
+    }
+    return res.status(201).json({ profile: result.profile });
+  });
+
+  app.post('/api/profiles/login', (req, res) => {
+    const profileId = String(req.body?.profile_id ?? '');
+    const result = verifyProfilePin(profileId, req.body?.pin);
+    if (!result.ok) {
+      const status =
+        result.code === 'locked'
+          ? 429
+          : result.code === 'not_found'
+          ? 404
+          : result.code === 'wrong_pin'
+          ? 401
+          : 400;
+      return res.status(status).json({
+        error: result.message,
+        code: result.code,
+        remaining_attempts: result.remaining_attempts,
+        locked_seconds: result.locked_seconds,
+      });
+    }
+    return res.json({ profile: result.profile });
+  });
+
+  app.patch('/api/profiles/:profileId/pin', (req, res) => {
+    const result = updateProfilePin(req.params.profileId, req.body?.current_pin, req.body?.new_pin);
+    if (!result.ok) {
+      const status =
+        result.code === 'locked'
+          ? 429
+          : result.code === 'not_found'
+          ? 404
+          : result.code === 'wrong_pin'
+          ? 401
+          : 400;
+      return res.status(status).json({
+        error: result.message,
+        code: result.code,
+        remaining_attempts: result.remaining_attempts,
+        locked_seconds: result.locked_seconds,
+      });
+    }
+    return res.json({ profile: result.profile });
+  });
+
+  app.patch('/api/profiles/:profileId/language', (req, res) => {
+    const updated = updateProfileLanguage(req.params.profileId, req.body?.language);
+    if (!updated) {
+      return res.status(404).json({ error: 'Profile not found.' });
+    }
+    return res.json({ profile: updated });
+  });
+
+  app.delete('/api/profiles/:profileId', (req, res) => {
+    const id = req.params.profileId;
+    const deleted = deleteProfile(id);
+    clearHistoryCacheForProfile(id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Profile not found.' });
+    }
+    return res.json({ deleted: true });
   });
 
   app.post('/api/ai/test',async (_req,res)=>{res.json(await testAI());});
@@ -184,10 +284,13 @@ async function startServer() {
           diag.version
         )+JSON.stringify({useAI,...aiStatus()});
 
+        const scope = resolveProfileScope(req);
         const cached = ocrSessionCache.get(cacheKey);
         if (cached) {
           const updatedScan: LabelScanResult = { ...cached.scan_result, language };
-          insertScanSummary(updatedScan,cached.thumbnails);
+          if (scope.mode !== 'guest') {
+            insertScanSummary(updatedScan, cached.thumbnails, scope.profileId);
+          }
           return res.json({ ...cached, scan_result: updatedScan });
         }
 
@@ -209,16 +312,21 @@ async function startServer() {
         }
 
         try {
-          const { report:localReport, isNonAg } = reportFromOcr(ocrResult, language);
-          const report=await assistScan(localReport,ocrResult,loadedPages,useAI);
+          const { report: localReport, isNonAg } = reportFromOcr(ocrResult, language);
+          const report = await assistScan(localReport, ocrResult, loadedPages, useAI);
           const responsePayload: ScanApiResponse = {
             scan_result: report,
             ocr_result: ocrResult,
             thumbnails,
             is_non_agricultural_warning: isNonAg,
           };
-          insertScanSummary(report,thumbnails);
-          if(report.ai_analysis?.mode!=="fallback"){if(ocrSessionCache.size>=30)ocrSessionCache.delete(ocrSessionCache.keys().next().value!);ocrSessionCache.set(cacheKey, responsePayload);}
+          if (scope.mode !== 'guest') {
+            insertScanSummary(report, thumbnails, scope.profileId);
+          }
+          if (report.ai_analysis?.mode !== 'fallback') {
+            if (ocrSessionCache.size >= 30) ocrSessionCache.delete(ocrSessionCache.keys().next().value!);
+            ocrSessionCache.set(cacheKey, responsePayload);
+          }
           return res.json(responsePayload);
         } catch (reportErr) {
           // Return OCR diagnostics alongside the refusal error so the user can inspect why!
@@ -242,52 +350,89 @@ async function startServer() {
   );
 
   app.post('/api/qa', async (req, res) => {
+    const scope = resolveProfileScope(req);
     const question = String(req.body?.question ?? '');
     const supplied = req.body?.scan as LabelScanResult | undefined;
-    const scan = loadScanById(String(req.body?.scan_id??supplied?.scan_id??"")) ?? supplied;
+    const scanId = String(req.body?.scan_id ?? supplied?.scan_id ?? '');
+    const scan =
+      (scope.mode !== 'guest' ? loadScanById(scanId, scope.profileId) : null) ?? supplied;
     const uiLanguage = String(req.body?.ui_language || 'en');
     if (!scan || !scan.scan_id) {
       return res.status(400).json({ error: 'Active scan is required for Q&A.' });
     }
-    const answer = await answerWithAI(question, scan, uiLanguage, req.body?.use_ai!==false);
-    appendHistoryQa(scan.scan_id,answer);
+    const answer = await answerWithAI(question, scan, uiLanguage, req.body?.use_ai !== false);
+    if (scope.mode !== 'guest') {
+      appendHistoryQa(scan.scan_id, answer, scope.profileId);
+    }
     return res.json(answer);
   });
 
-  app.get('/api/history',(req, res) => {
+  app.get('/api/history', (req, res) => {
+    const scope = resolveProfileScope(req);
+    if (scope.mode === 'guest') {
+      return res.json({ entries: [] });
+    }
     const query = String(req.query.q ?? '');
     const category = String(req.query.category ?? 'all');
     const datePrefix = String(req.query.date ?? '');
-    const entries = searchScanHistory({ query, category, datePrefix, limit: 50 });
+    const entries = searchScanHistory({
+      query,
+      category,
+      datePrefix,
+      limit: 50,
+      profileId: scope.profileId,
+    });
     return res.json({ entries });
   });
 
   app.post('/api/history', (req, res) => {
+    const scope = resolveProfileScope(req);
+    if (scope.mode === 'guest') {
+      return res.status(403).json({ error: 'Guest reports are temporary and are not saved.' });
+    }
     const scan = req.body?.scan as LabelScanResult | undefined;
     if (!scan || !scan.scan_id) {
       return res.status(400).json({ error: 'Invalid scan payload.' });
     }
-    const entry = insertScanSummary(scan,req.body?.thumbnails);
+    const entry = insertScanSummary(scan, req.body?.thumbnails, scope.profileId);
     return res.json({ entry });
   });
 
   app.get('/api/history/:scanId', (req, res) => {
-    const loaded = loadHistoryRecord(req.params.scanId);
+    const scope = resolveProfileScope(req);
+    if (scope.mode === 'guest') {
+      return res.status(404).json({ error: 'Guest reports are not persisted.' });
+    }
+    const loaded = loadHistoryRecord(req.params.scanId, scope.profileId);
     if (!loaded) {
       return res.status(404).json({ error: 'Saved report data could not be loaded.' });
     }
     return res.json(loaded);
   });
 
-  app.delete('/api/history/:scanId/qa', (req,res)=>{clearHistoryQa(req.params.scanId);return res.json({ok:true});});
+  app.delete('/api/history/:scanId/qa', (req, res) => {
+    const scope = resolveProfileScope(req);
+    if (scope.mode !== 'guest') {
+      clearHistoryQa(req.params.scanId, scope.profileId);
+    }
+    return res.json({ ok: true });
+  });
 
   app.delete('/api/history/:scanId', (req, res) => {
-    const deleted = deleteScan(req.params.scanId);
+    const scope = resolveProfileScope(req);
+    if (scope.mode === 'guest') {
+      return res.json({ deleted: 0 });
+    }
+    const deleted = deleteScan(req.params.scanId, scope.profileId);
     return res.json({ deleted });
   });
 
-  app.delete('/api/history', (_req, res) => {
-    const deleted = deleteAllHistory();
+  app.delete('/api/history', (req, res) => {
+    const scope = resolveProfileScope(req);
+    if (scope.mode === 'guest') {
+      return res.json({ deleted: 0 });
+    }
+    const deleted = deleteAllHistory(scope.profileId);
     return res.json({ deleted });
   });
 
@@ -312,8 +457,8 @@ async function startServer() {
     }
     return res.status(500).json({ error: 'Request failed. Check the server terminal and retry.' });
   });
-  app.listen(PORT, '127.0.0.1', () => {
-    console.log(`AgriLabel AI server running on http://localhost:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`AgriLabel AI server running on http://${HOST}:${PORT}`);
   });
 }
 

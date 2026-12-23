@@ -61,10 +61,10 @@ export const EvidenceCanvas: React.FC<EvidenceCanvasProps> = ({
         const bw = Math.max(2, Math.round(box.width * sx));
         const bh = Math.max(2, Math.round(box.height * sy));
 
-        ctx.strokeStyle = '#14782D';
+        ctx.strokeStyle = '#16A34A';
         ctx.lineWidth = 3;
         ctx.strokeRect(bx, by, bw, bh);
-        ctx.fillStyle = 'rgba(22, 163, 74, 0.12)';
+        ctx.fillStyle = 'rgba(22, 163, 74, 0.14)';
         ctx.fillRect(bx, by, bw, bh);
 
         if (numbered) {
