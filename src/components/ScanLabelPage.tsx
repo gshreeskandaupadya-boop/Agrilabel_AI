@@ -80,9 +80,12 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
   onOcrFailure,
   onOpenSettings,
 }) => {
-  // Cloud AI is opt-in only: unchecked by default on every scan.
-  const [useAI, setUseAI] = useState(false);
+  // Cloud AI assist runs automatically when configured on the server.
+  // The checkbox below is a per-scan off switch: when it is off, or when
+  // AI is not configured, nothing is sent to the cloud for that scan.
+  const [aiOff, setAiOff] = useState(false);
   const [aiConfig, setAiConfig] = useState<{ enabled: boolean; provider: string; model: string } | null>(null);
+  const useAI = Boolean(aiConfig?.enabled) && !aiOff;
   const [isReading, setIsReading] = useState(false);
   const [readingStep, setReadingStep] = useState(0); // 0..3
   const [scanError, setScanError] = useState<string | null>(null);
@@ -573,7 +576,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
               <input
                 type="checkbox"
                 checked={useAI}
-                onChange={(e) => setUseAI(e.target.checked)}
+                onChange={(e) => setAiOff(!e.target.checked)}
               />
               <span>
                 {fill('scan_use_ai_label_template', {
