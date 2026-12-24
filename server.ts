@@ -48,6 +48,8 @@ import {
 } from './server/profileStore.js';
 import {
   authenticateAdmin,
+  createAdminUser,
+  hasAnyAdmin,
   requireAuth,
   optionalAuth,
   signToken,
@@ -109,6 +111,20 @@ async function startServer() {
   } catch (err) {
     console.error('✗ MongoDB connection failed:', err);
     process.exit(1);
+  }
+
+  // Bootstrap the admin account from the environment on first start:
+  // only when ADMIN_USERNAME and an 8+ character ADMIN_PASSWORD are set
+  // and no admin exists yet. Values are never logged.
+  try {
+    const adminUsername = (process.env.ADMIN_USERNAME || '').trim();
+    const adminPassword = process.env.ADMIN_PASSWORD || '';
+    if (adminUsername && adminPassword.length >= 8 && !(await hasAnyAdmin())) {
+      await createAdminUser(adminUsername, adminPassword);
+      console.log('✓ Admin account created from environment variables');
+    }
+  } catch {
+    console.error('✗ Admin bootstrap failed (check ADMIN_USERNAME / ADMIN_PASSWORD)');
   }
 
   const app = express();
@@ -237,17 +253,17 @@ async function startServer() {
   });
 
   // ---- Protected routes (require Bearer token) ----
-  app.post('/api/ai/test', requireAuth, async (_req, res) => {
+  app.post('/api/ai/test', requireAuth, adminOnly, async (_req, res) => {
     res.json(await testAI());
   });
 
   app.get('/api/diagnostics', requireAuth, (_req, res) => {
-    const diag = getOcrDiagnostics(['eng', 'hin', 'kan']);
+    const diag = getOcrDiagnostics(['eng', 'hin']);
     res.json(diag);
   });
 
-  app.post('/api/diagnostics/refresh', requireAuth, (_req, res) => {
-    const diag = getOcrDiagnostics(['eng', 'hin', 'kan']);
+  app.post('/api/diagnostics/refresh', requireAuth, adminOnly, (_req, res) => {
+    const diag = getOcrDiagnostics(['eng', 'hin']);
     res.json(diag);
   });
 
@@ -354,7 +370,7 @@ async function startServer() {
             }
           : null;
 
-        const diag = getOcrDiagnostics(['eng', 'hin', 'kan']);
+        const diag = getOcrDiagnostics(['eng', 'hin']);
         const useAI = String(req.body.use_ai ?? "true") !== "false";
         const scope = await resolveProfileScope(req);
         const cacheKey = (scope.profileId ?? req.authUser!.sub) + buildScanKey(

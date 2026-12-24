@@ -27,7 +27,9 @@ export function installAuthFetch(): void {
     const url = typeof input === 'string' ? input : '';
     if (!url.startsWith('/api/') || url === '/api/health') return plain(input, init);
 
-    const signingIn = init.method === 'POST' && (url === '/api/profiles' || url === '/api/profiles/login');
+    const signingIn =
+      init.method === 'POST' &&
+      (url === '/api/profiles' || url === '/api/profiles/login' || url === '/api/auth/login');
     const listing = url === '/api/profiles' && !init.method;
     if (!signingIn && !listing && !token) {
       const guest = await plain('/api/session/guest', { method: 'POST' });

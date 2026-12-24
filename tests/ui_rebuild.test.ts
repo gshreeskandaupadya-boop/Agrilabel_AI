@@ -294,3 +294,70 @@ test('offline fonts are bundled and phrase bank matches EN/HI/KN key sets', () =
   const css = fs.readFileSync(path.resolve('src/styles/theme.css'), 'utf8');
   assert.equal(/googleapis|gstatic|cdnjs|unpkg|jsdelivr/i.test(idx + css), false);
 });
+
+test('safety banner always shows the exact English line plus the selected-language line', () => {
+  const en = PHRASE_BANK.languages.en.phrases;
+  const hi = PHRASE_BANK.languages.hi.phrases;
+  const kn = PHRASE_BANK.languages.kn.phrases;
+  assert.equal(en['mandatory_safety_warning'], 'Follow the label and consult an agri officer.');
+  assert.equal(en['mandatory_safety_warning'], MANDATORY_SAFETY_BANNER);
+  assert.ok(hi['mandatory_safety_warning']?.trim().length > 0, 'Hindi safety line missing');
+  assert.ok(kn['mandatory_safety_warning']?.trim().length > 0, 'Kannada safety line missing');
+  assert.notEqual(hi['mandatory_safety_warning'], en['mandatory_safety_warning']);
+  assert.notEqual(kn['mandatory_safety_warning'], en['mandatory_safety_warning']);
+
+  const banner = fs.readFileSync(path.resolve('src/components/SafetyBanner.tsx'), 'utf8');
+  assert.ok(
+    banner.includes("getPhrase('mandatory_safety_warning', 'en')"),
+    'SafetyBanner must always render the English line'
+  );
+  assert.ok(
+    banner.includes('getPhrase(\'mandatory_safety_warning\', languageCode)'),
+    'SafetyBanner must render the selected-language line when Hindi/Kannada is selected'
+  );
+  assert.equal(
+    /getPhrase\(\s*'safety_banner'/.test(banner),
+    false,
+    'SafetyBanner must not look up the missing safety_banner key'
+  );
+});
+
+test('no screen can render a raw phrase key (every referenced key exists in en/hi/kn)', () => {
+  const langs = ['en', 'hi', 'kn'] as const;
+  const banks = langs.map((l) => PHRASE_BANK.languages[l].phrases);
+  const files = [
+    ...fs
+      .readdirSync(path.resolve('src/components'))
+      .filter((f) => f.endsWith('.tsx'))
+      .map((f) => path.resolve('src/components', f)),
+    path.resolve('src/App.tsx'),
+  ];
+  const referenced = new Set<string>();
+  for (const file of files) {
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(/(?:getPhrase|appP|fill|p)\(\s*'([a-z][a-z0-9_]*)'/g)) {
+      referenced.add(m[1]);
+    }
+    for (const m of text.matchAll(/phraseKey:\s*'([a-z][a-z0-9_]*)'/g)) {
+      referenced.add(m[1]);
+    }
+  }
+  // Dynamic keys built from FieldStatus values.
+  for (const s of Object.values(FieldStatus)) {
+    referenced.add(`status_${s}`);
+    referenced.add(`status_chip_${s}`);
+  }
+  assert.ok(referenced.size > 100, 'expected many referenced phrase keys');
+  for (const key of referenced) {
+    for (const [i, lang] of langs.entries()) {
+      assert.ok(
+        typeof banks[i][key] === 'string' && banks[i][key].trim().length > 0,
+        `phrase key "${key}" missing or empty in ${lang}`
+      );
+    }
+  }
+  // The banner must never show a key: the old missing key is absent everywhere.
+  for (const bank of banks) {
+    assert.equal(typeof bank['safety_banner'], 'undefined');
+  }
+});

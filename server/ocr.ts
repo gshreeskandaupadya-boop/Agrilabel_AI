@@ -45,7 +45,9 @@ export function getOcrDiagnostics(
     catch { return false; }
   });
   const requested = [...requestedLanguages];
-  const missing = requested.filter((l) => !installed.includes(l));
+  // Kannada OCR is disabled by design (not yet verified on real Kannada
+  // labels); it must never be reported as a missing language pack.
+  const missing = requested.filter((l) => l !== 'kan' && !installed.includes(l));
   return {
     executable_found: installed.length > 0,
     executable_path: 'tesseract.js (WebAssembly local worker)',

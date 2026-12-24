@@ -5,6 +5,7 @@ import {
   ProductCategory,
   QAResponse,
 } from '../../shared/types';
+import { getPhrase } from '../../shared/phrases';
 import { isHttpMode } from '../utils/apiMode';
 import { CameraIcon, HazardIcon } from './Icons';
 
@@ -32,7 +33,7 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
   const [question, setQuestion] = useState('');
   const [isAsking, setIsAsking] = useState(false);
   const [error, setError] = useState('');
-  const [useAI, setUseAI] = useState(true);
+  const [useAI, setUseAI] = useState(false);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [aiProvider, setAiProvider] = useState('');
 
@@ -52,21 +53,21 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
     };
   }, []);
 
+  const p = (k: string) => getPhrase(k, languageCode);
+
   if (!scan) {
     return (
       <div className="card" style={{ maxWidth: '520px' }}>
-        <h1>Scan a label first</h1>
-        <p className="muted">
-          Questions are answered only from the printed words of an active label report.
-        </p>
+        <h1>{p('ask_empty')}</h1>
+        <p className="muted">{p('ask_empty_body')}</p>
         <div className="btn-row" style={{ marginTop: '1rem' }}>
           <button type="button" className="btn btn-primary" onClick={onGoScan}>
             <CameraIcon size={18} />
-            <span>Scan a label</span>
+            <span>{p('home_scan_btn')}</span>
           </button>
           {!isHttpMode() && (
             <button type="button" className="btn" onClick={onTryDemoAndStay}>
-              Try a sample
+              {p('home_sample_btn')}
             </button>
           )}
         </div>
@@ -75,48 +76,26 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
   }
 
   const isFert = scan.product_category === ProductCategory.FERTILIZER;
-  const quickChips = isFert
+  // Visible chip labels and the (also visible, in the chat thread) prompt
+  // both come from the phrase bank. The server Q&A routes core Hindi /
+  // Kannada terms for these prompts (see server/qa.ts keyword lists).
+  const quickChips: Array<{ labelKey: string; promptKey: string }> = isFert
     ? [
-        'NPK grade',
-        'Guaranteed composition',
-        'Dose instruction',
-        'Storage',
-        'Protective equipment',
-        'First aid',
+        { labelKey: 'ask_chip_npk', promptKey: 'ask_prompt_nutrients' },
+        { labelKey: 'composition', promptKey: 'ask_prompt_composition' },
+        { labelKey: 'ask_chip_dose', promptKey: 'ask_prompt_dose' },
+        { labelKey: 'ask_chip_storage', promptKey: 'ask_prompt_store' },
+        { labelKey: 'ask_chip_ppe', promptKey: 'ask_prompt_wear' },
+        { labelKey: 'ask_chip_first_aid', promptKey: 'ask_prompt_first_aid' },
       ]
     : [
-        'Active ingredient',
-        'Waiting period',
-        'Protective equipment',
-        'Mixing',
-        'Storage',
-        'First aid',
+        { labelKey: 'ask_chip_active', promptKey: 'ask_prompt_active' },
+        { labelKey: 'ask_chip_waiting', promptKey: 'ask_prompt_waiting' },
+        { labelKey: 'ask_chip_ppe', promptKey: 'ask_prompt_wear' },
+        { labelKey: 'ask_chip_mixing', promptKey: 'ask_prompt_mixing' },
+        { labelKey: 'ask_chip_storage', promptKey: 'ask_prompt_store' },
+        { labelKey: 'ask_chip_first_aid', promptKey: 'ask_prompt_first_aid' },
       ];
-
-  const chipToPrompt = (chip: string): string => {
-    switch (chip) {
-      case 'Active ingredient':
-        return 'What is the active ingredient?';
-      case 'Waiting period':
-        return 'What is the waiting period?';
-      case 'Protective equipment':
-        return 'What should I wear?';
-      case 'Mixing':
-        return 'What should I not mix this with?';
-      case 'Storage':
-        return 'How should I store this?';
-      case 'First aid':
-        return 'What is the first aid instruction?';
-      case 'NPK grade':
-        return 'What nutrients are listed?';
-      case 'Guaranteed composition':
-        return 'What is the composition?';
-      case 'Dose instruction':
-        return 'What dose rates are printed?';
-      default:
-        return chip;
-    }
-  };
 
   const submitQuestion = async (rawQ: string) => {
     const clean = rawQ.trim();
@@ -138,38 +117,39 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
           use_ai: aiEnabled && useAI,
         }),
       });
-      if (!resp.ok) throw new Error('Unable to answer. Check the local server.');
+      if (!resp.ok) throw new Error(p('ask_unable'));
       const data = (await resp.json()) as QAResponse;
       onAppendQa(data);
       if (rawQ === question) setQuestion('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not answer the question.');
+      setError(err instanceof Error ? err.message : p('ask_could_not'));
     } finally {
       setIsAsking(false);
     }
   };
 
   const productLabel =
-    scan.fields.product_name?.value || `${scan.product_category} label`;
+    scan.fields.product_name?.value ||
+    `${scan.product_category === ProductCategory.FERTILIZER ? p('common_fertilizer') : p('common_pesticide')} ${p('common_label')}`;
   const printedDose = scan.fields.dose_instruction?.value || null;
 
   return (
     <div>
-      <h1>Ask about this label</h1>
+      <h1>{p('ask_heading')}</h1>
       <p className="muted" style={{ marginTop: 0 }}>
-        {productLabel}. Answers come only from the printed words.
+        {p('ask_answers_template').replace('{product}', productLabel)}
       </p>
 
-      <div className="quick-chips" role="group" aria-label="Quick questions">
+      <div className="quick-chips" role="group" aria-label={p('ask_quick_questions')}>
         {quickChips.map((chip) => (
           <button
-            key={chip}
+            key={chip.labelKey}
             type="button"
             className="quick-chip"
             disabled={isAsking}
-            onClick={() => void submitQuestion(chipToPrompt(chip))}
+            onClick={() => void submitQuestion(p(chip.promptKey))}
           >
-            {chip}
+            {p(chip.labelKey)}
           </button>
         ))}
       </div>
@@ -182,7 +162,7 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
             onChange={(e) => setUseAI(e.target.checked)}
           />
           <span style={{ fontSize: '0.9rem' }}>
-            Use {aiProvider} to locate label quotes (uncheck to stay strictly offline)
+            {p('ask_use_ai_locator').replace('{provider}', aiProvider)}
           </span>
         </label>
       )}
@@ -196,9 +176,7 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
 
       <div className="chat-thread" aria-live="polite">
         {qaHistory.length === 0 ? (
-          <div className="alert-slate">
-            Tap a quick question above or type a question about this label below.
-          </div>
+          <div className="alert-slate">{p('ask_tap_hint')}</div>
         ) : (
           qaHistory.map((item, idx) => {
             const isDoseRefusal =
@@ -211,7 +189,7 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
                     <div className="refuse-head">
                       <HazardIcon size={18} />
                       <span>
-                        {isDoseRefusal ? 'I cannot calculate a dose' : 'Cannot answer from this label'}
+                        {isDoseRefusal ? p('ask_cannot_calculate_dose') : p('ask_cannot_answer_label')}
                       </span>
                     </div>
                   )}
@@ -221,7 +199,7 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
                   {isDoseRefusal && printedDose && (
                     <div className="dose-box" style={{ margin: '0.5rem 0' }}>
                       <small style={{ color: 'var(--amber)', fontWeight: 700 }}>
-                        This is the dose exactly as printed:
+                        {p('ask_printed_dose_intro')}
                       </small>
                       <pre className="dose-verbatim" style={{ fontSize: '0.98rem', margin: '0.35rem 0 0' }}>
                         {printedDose}
@@ -235,15 +213,20 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
                     <div style={{ marginTop: '0.35rem' }}>
                       {item.evidence.map((ev, i) => (
                         <small key={i}>
-                          {ev.field.replace(/_/g, ' ')}: “{ev.quote}”
+                          {p(ev.field) === ev.field ? ev.field.replace(/_/g, ' ') : p(ev.field)}: “{ev.quote}”
                         </small>
                       ))}
                     </div>
                   )}
                   {item.source_image_id && (
                     <small>
-                      Source: {item.source_image_id.includes('back') ? 'Back of label' : 'Front of label'}
-                      {item.source_page ? `, page ${item.source_page}` : ''}
+                      {p('ask_source_template').replace(
+                        '{side}',
+                        item.source_image_id.includes('back') ? p('scan_back_title') : p('scan_front_title')
+                      )}
+                      {item.source_page
+                        ? p('ask_page_suffix').replace('{page}', String(item.source_page))
+                        : ''}
                     </small>
                   )}
                 </div>
@@ -261,13 +244,13 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
         }}
       >
         <label htmlFor="qa-input" className="sr-only">
-          Ask a question about the label
+          {p('ask_question_sr_label')}
         </label>
         <input
           id="qa-input"
           type="text"
           className="text-input"
-          placeholder="Example: What is the waiting period?"
+          placeholder={p('ask_placeholder_example')}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
         />
@@ -276,14 +259,14 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
           className="btn btn-primary"
           disabled={!question.trim() || isAsking}
         >
-          {isAsking ? 'Checking...' : 'Ask'}
+          {isAsking ? p('ask_checking') : p('ask_send')}
         </button>
       </form>
 
       {qaHistory.length > 0 && (
         <div style={{ marginTop: '1rem' }}>
           <button type="button" className="link-btn" onClick={onClearQa}>
-            Clear conversation
+            {p('ask_clear')}
           </button>
         </div>
       )}

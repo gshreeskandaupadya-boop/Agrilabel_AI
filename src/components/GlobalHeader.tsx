@@ -23,7 +23,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
   const ocrReady =
     Boolean(diagnostic?.executable_found) &&
     (diagnostic?.installed_languages ?? []).some((l) => l === 'eng' || l === 'hin');
-  const ocrBadge = ocrReady ? 'Scanner available' : 'Scanner unavailable';
+  const ocrBadge = getPhrase(ocrReady ? 'scanner_available' : 'scanner_unavailable', languageCode);
 
 
   return (
@@ -55,7 +55,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
           />
         </svg>
         <div>
-          <div className="agri-brand-name">AgriLabel AI</div>
+          <div className="agri-brand-name">{getPhrase('app_title', languageCode)}</div>
           <div className="agri-brand-tag">{tagline}</div>
         </div>
       </div>

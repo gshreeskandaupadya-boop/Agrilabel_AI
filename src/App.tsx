@@ -9,6 +9,7 @@ import {
   ScanApiResponse,
   ScanHistoryEntry,
 } from '../shared/types';
+import { getPhrase } from '../shared/phrases';
 import { AboutPage } from './components/AboutPage';
 import {
   DesktopRail,
@@ -97,6 +98,12 @@ export function App() {
   const [ocrLangs, setOcrLangs] = useState<string[]>(['eng']);
 
   // Profiles & session
+  const [admin, setAdmin] = useState<{ username: string; role: string } | null>(
+    saved.admin && typeof saved.admin.username === 'string' ? saved.admin : null
+  );
+  const isAdminUser = admin?.role === 'admin';
+  const appP = (k: string) => getPhrase(k, languageCode);
+
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(true);
   const [activeProfile, setActiveProfile] = useState<ProfileSummary | null>(saved.activeProfile ?? null); // null = guest
@@ -130,8 +137,8 @@ export function App() {
   const profileHeaderId = activeProfile ? activeProfile.profile_id : 'guest';
 
   useEffect(() => {
-    writeSession({ gate, route, activeProfile, category, cropHint, scanResult, scanSource, qaHistory, pdfDownloadedForScan });
-  }, [gate, route, activeProfile, category, cropHint, scanResult, scanSource, qaHistory, pdfDownloadedForScan]);
+    writeSession({ gate, route, activeProfile, admin, category, cropHint, scanResult, scanSource, qaHistory, pdfDownloadedForScan });
+  }, [gate, route, activeProfile, admin, category, cropHint, scanResult, scanSource, qaHistory, pdfDownloadedForScan]);
 
   // Apply root text scale (100% / 115% / 130%)
   useEffect(() => {
@@ -203,9 +210,15 @@ export function App() {
     void loadDiagnostics(false);
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const updateVoices = () => setTtsDiag(getTtsDiagnostics());
+      // Read the voice list right away. Some browsers only populate it
+      // after voiceschanged fires or after a short delay, so also listen
+      // for that event and retry a few times over the first seconds.
+      updateVoices();
       window.speechSynthesis.addEventListener('voiceschanged', updateVoices);
+      const retries = [300, 1000, 2000, 3500].map((ms) => window.setTimeout(updateVoices, ms));
       return () => {
         window.speechSynthesis.removeEventListener('voiceschanged', updateVoices);
+        retries.forEach((id) => window.clearTimeout(id));
       };
     }
   }, [loadProfiles, loadDiagnostics]);
@@ -278,7 +291,7 @@ export function App() {
     const data = (await resp.json()) as ScanApiResponse;
     setScanResult(data.scan_result);
     setThumbnails({});
-    setScanSource('Synthetic sample — pre-transcribed text; live OCR bypassed');
+    setScanSource(appP('source_synthetic_sample'));
     setQaHistory([]);
     setPdfDownloadedForScan(false);
     setRoute(target);
@@ -297,7 +310,7 @@ export function App() {
     setScanResult({ ...data.scan, language: languageCode });
     setThumbnails({}); // Photos are never saved
     setCategory(data.scan.product_category);
-    setScanSource('Reopened from history (no photo clips saved)');
+    setScanSource(appP('source_reopened_history'));
     setQaHistory(data.qaHistory ?? []);
     setPdfDownloadedForScan(true); // Already saved report
     setRoute('report');
@@ -350,6 +363,7 @@ export function App() {
     setEndSessionOpen(false);
     clearSessionData();
     clearSession();
+    setAdmin(null);
     setActiveProfile(null);
     setHistoryEntries([]);
     setGate('closed');
@@ -384,6 +398,10 @@ export function App() {
         }}
         onGoCreate={() => setGate('create')}
         onRefreshProfiles={loadProfiles}
+        onAdminSignedIn={(signedInAdmin) => {
+          setAdmin(signedInAdmin);
+          enterApp(null);
+        }}
       />
     );
   }
@@ -474,7 +492,7 @@ export function App() {
                 setScanResult(res.scan_result);
                 setCategory(res.scan_result.product_category);
                 setThumbnails(res.thumbnails);
-                setScanSource('Uploaded label');
+                setScanSource(appP('source_uploaded_label'));
                 setQaHistory([]);
                 setPdfDownloadedForScan(false);
                 if (activeProfile) {
@@ -580,9 +598,11 @@ export function App() {
               onRefreshDiagnostics={() => void loadDiagnostics(true)}
               onOpenHelp={() => setRoute('help')}
               onRequestEndSession={() => setEndSessionOpen(true)}
+              isAdmin={isAdminUser}
               onProfileDeleted={() => {
                 clearSession();
                 clearSessionData();
+                setAdmin(null);
                 setActiveProfile(null);
                 setHistoryEntries([]);
                 void loadProfiles();
@@ -593,19 +613,24 @@ export function App() {
         </main>
       </div>
 
-      <MobileBottomTabs route={route} onNavigate={setRoute} />
+      <MobileBottomTabs route={route} languageCode={languageCode} onNavigate={setRoute} />
 
       {/* Screen 19: End session modal / bottom sheet */}
       {endSessionOpen && (
         <ModalSheet
-          title="End this session?"
+          title={appP('end_session_title')}
           onClose={() => setEndSessionOpen(false)}
+          languageCode={languageCode}
         >
           {scanResult && !pdfDownloadedForScan && (
             <div className="alert-amber" style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
               <HazardIcon size={20} />
               <span>
-                The report for <strong>{scanResult.fields.product_name?.value || 'this label'}</strong> has not been downloaded.
+                {appP('end_session_not_downloaded_template').replace(
+                  '{name}',
+                  // Product names are printed label text: shown verbatim, never translated.
+                  scanResult.fields.product_name?.value || appP('end_session_this_label')
+                )}
               </span>
             </div>
           )}
@@ -617,7 +642,7 @@ export function App() {
                 onClick={() => handleDownloadPdfForScan(scanResult, {})}
               >
                 <DownloadIcon size={18} />
-                <span>Download PDF first</span>
+                <span>{appP('end_session_download_first')}</span>
               </button>
             )}
             <button
@@ -626,14 +651,14 @@ export function App() {
               onClick={confirmEndSession}
             >
               <LogoutIcon size={18} />
-              <span>End session</span>
+              <span>{appP('end_session')}</span>
             </button>
             <button
               type="button"
               className="btn btn-wide"
               onClick={() => setEndSessionOpen(false)}
             >
-              Stay here
+              {appP('end_session_stay')}
             </button>
           </div>
         </ModalSheet>

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { getPhrase } from '../../shared/phrases';
 import { DisplayLanguage, OCRDiagnostic, ProfileSummary } from '../../shared/types';
 import { TtsDiagnostics } from '../utils/tts';
 import { AIConnection } from './AIConnection';
@@ -24,6 +25,8 @@ interface SettingsPageProps {
   onOpenHelp: () => void;
   onRequestEndSession: () => void;
   onProfileDeleted: () => void;
+  /** Developer options are only shown to a signed-in admin (item 4). */
+  isAdmin?: boolean;
 }
 
 const LANG_OPTIONS: Array<{ code: DisplayLanguage; label: string }> = [
@@ -48,7 +51,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onOpenHelp,
   onRequestEndSession,
   onProfileDeleted,
+  isAdmin = false,
 }) => {
+  const p = (k: string) => getPhrase(k, languageCode);
+  const fill = (k: string, vars: Record<string, string>) => {
+    let out = p(k);
+    for (const [kk, vv] of Object.entries(vars)) out = out.replace(`{${kk}}`, vv);
+    return out;
+  };
   const [devUseAI, setDevUseAI] = useState(true);
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [curPin, setCurPin] = useState('');
@@ -68,10 +78,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     });
     const data = await resp.json();
     if (!resp.ok) {
-      setPinMsg({ ok: false, text: data.error || 'Could not update PIN.' });
+      setPinMsg({ ok: false, text: data.error || p('settings_could_not_update_pin') });
       return;
     }
-    setPinMsg({ ok: true, text: 'PIN updated on this device.' });
+    setPinMsg({ ok: true, text: p('settings_pin_updated') });
     setCurPin('');
     setNewPin('');
     window.setTimeout(() => setPinModalOpen(false), 700);
@@ -90,18 +100,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const installedList = diagnostic?.installed_languages ?? [];
   const labelLangText = ocrLangs
-    .map((c) => (c === 'eng' ? 'English' : c === 'hin' ? 'Hindi' : 'Kannada'))
+    .map((c) => (c === 'eng' ? p('ocr_lang_eng') : c === 'hin' ? p('ocr_lang_hin') : p('ocr_lang_kan')))
     .join(', ');
 
   return (
     <div style={{ maxWidth: '760px' }}>
-      <h1>Settings</h1>
+      <h1>{p('settings_heading')}</h1>
 
       <div className="card" style={{ marginBottom: '1rem' }}>
         <span className="field-label" style={{ marginTop: 0 }}>
-          Screen language
+          {p('settings_screen_lang')}
         </span>
-        <div className="seg" role="group" aria-label="Screen language">
+        <div className="seg" role="group" aria-label={p('settings_screen_lang')}>
           {LANG_OPTIONS.map((opt) => (
             <button
               key={opt.code}
@@ -115,12 +125,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           ))}
         </div>
 
-        <span className="field-label">Text size</span>
-        <div className="seg" role="group" aria-label="Text size">
+        <span className="field-label">{p('settings_text_size')}</span>
+        <div className="seg" role="group" aria-label={p('settings_text_size')}>
           {([
-            { value: '100', label: 'Normal' },
-            { value: '115', label: 'Large' },
-            { value: '130', label: 'Extra large' },
+            { value: '100', label: p('settings_text_normal') },
+            { value: '115', label: p('settings_text_large') },
+            { value: '130', label: p('settings_text_extra_large') },
           ] as Array<{ value: TextScale; label: string }>).map((opt) => (
             <button
               key={opt.value}
@@ -135,17 +145,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </div>
 
-      <h2 style={{ marginTop: '1.35rem' }}>Reading and audio</h2>
+      <h2 style={{ marginTop: '1.35rem' }}>{p('settings_reading_audio')}</h2>
       <div className="card">
         <div className="settings-row">
           <div className="settings-row-info">
-            <strong>Label reading language</strong>
-            <small>{labelLangText || 'English'}</small>
+            <strong>{p('settings_label_reading_language')}</strong>
+            <small>{labelLangText || p('ocr_lang_eng')}</small>
           </div>
           <div className="btn-row" style={{ gap: '0.4rem' }}>
             {[
-              { code: 'eng', label: 'English' },
-              { code: 'hin', label: 'Hindi' },
+              { code: 'eng', label: p('ocr_lang_eng') },
+              { code: 'hin', label: p('ocr_lang_hin') },
             ].map((lang) => (
               <button
                 key={lang.code}
@@ -162,11 +172,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
         <div className="settings-row">
           <div className="settings-row-info">
-            <strong>Kannada label reading</strong>
+            <strong>{p('settings_kannada_reading')}</strong>
             <small>
               {ocrLangs.includes('kan')
-                ? 'On (experimental — always check bottle)'
-                : 'Off until reviewed'}
+                ? p('settings_kannada_on_note')
+                : p('settings_kannada_off_note')}
             </small>
           </div>
           <button
@@ -175,24 +185,34 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             aria-pressed={ocrLangs.includes('kan')}
             onClick={() => onToggleOcrLang('kan')}
           >
-            {ocrLangs.includes('kan') ? 'On' : 'Off'}
+            {ocrLangs.includes('kan') ? p('common_on') : p('common_off')}
           </button>
         </div>
 
         <div className="settings-row">
           <div className="settings-row-info">
-            <strong>Read-aloud voice</strong>
+            <strong>{p('settings_read_aloud_voice')}</strong>
             <small>
               {ttsDiag.voices_by_language.en.length > 0
-                ? `English (${ttsDiag.voices_by_language.en.length} local ${ttsDiag.voices_by_language.en.length === 1 ? 'voice' : 'voices'})`
-                : 'No local English voice installed'}
+                ? fill(
+                    ttsDiag.voices_by_language.en.length === 1
+                      ? 'settings_voice_one_template'
+                      : 'settings_voice_many_template',
+                    { count: String(ttsDiag.voices_by_language.en.length) }
+                  )
+                : p('settings_no_english_voice')}
             </small>
+            {ttsDiag.voices_by_language.en.length === 0 && (
+              <small style={{ display: 'block', marginTop: '0.3rem' }}>
+                {p('tts_install_guidance')}
+              </small>
+            )}
           </div>
         </div>
 
         <div className="settings-row">
           <div className="settings-row-info">
-            <strong>Reading speed</strong>
+            <strong>{p('settings_reading_speed')}</strong>
             <small>{readAloudRate.toFixed(1)}x</small>
           </div>
           <div className="btn-row" style={{ gap: '0.35rem' }}>
@@ -210,16 +230,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </div>
 
-      <h2 style={{ marginTop: '1.35rem' }}>Profile</h2>
+      <h2 style={{ marginTop: '1.35rem' }}>{p('settings_profile')}</h2>
       <div className="card">
         <div className="settings-row">
           <div className="settings-row-info">
-            <strong>Signed in as</strong>
-            <small>{profile ? profile.name : 'Guest (temporary session)'}</small>
+            <strong>{p('settings_signed_in_as')}</strong>
+            <small>{profile ? profile.name : p('settings_guest_temporary')}</small>
           </div>
           <button type="button" className="btn btn-small" onClick={onOpenHelp}>
             <HelpIcon size={16} />
-            <span>Help and about</span>
+            <span>{p('nav_help_short')}</span>
           </button>
         </div>
 
@@ -227,8 +247,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <>
             <div className="settings-row">
               <div className="settings-row-info">
-                <strong>Change PIN</strong>
-                <small>Updates the 4-digit PIN on this device.</small>
+                <strong>{p('settings_change_pin')}</strong>
+                <small>{p('settings_pin_updates_note')}</small>
               </div>
               <button
                 type="button"
@@ -240,14 +260,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   setPinModalOpen(true);
                 }}
               >
-                Change PIN
+                {p('settings_change_pin')}
               </button>
             </div>
 
             <div className="settings-row">
               <div className="settings-row-info">
-                <strong style={{ color: 'var(--danger)' }}>Delete profile and its reports</strong>
-                <small>Permanently removes this profile and all saved reports.</small>
+                <strong style={{ color: 'var(--danger)' }}>{p('settings_delete_profile_reports')}</strong>
+                <small>{p('settings_delete_profile_permanent')}</small>
               </div>
               <button
                 type="button"
@@ -257,7 +277,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   setDeleteOpen(true);
                 }}
               >
-                Delete profile
+                {p('common_delete_profile')}
               </button>
             </div>
           </>
@@ -265,55 +285,64 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
         <div className="settings-row">
           <div className="settings-row-info">
-            <strong>End session</strong>
-            <small>Clears active photos, questions, and audio from memory.</small>
+            <strong>{p('end_session')}</strong>
+            <small>{p('settings_end_session_note')}</small>
           </div>
           <button type="button" className="btn btn-small" onClick={onRequestEndSession}>
             <LogoutIcon size={16} />
-            <span>End session</span>
+            <span>{p('end_session')}</span>
           </button>
         </div>
       </div>
 
-      {/* Collapsed developer OCR diagnostics (kept off the scan page per UIUX_SPEC.md) */}
-      <details className="disclosure" style={{ marginTop: '1.25rem' }}>
-        <summary>For developers</summary>
-        <div className="disclosure-body">
-          <p className="muted" style={{ fontSize: '0.9rem' }}>
-            <strong>OCR engine:</strong>{' '}
-            {diagnostic ? diagnostic.version || 'Tesseract.js' : 'Checking...'}
-          </p>
-          <p className="muted" style={{ fontSize: '0.9rem' }}>
-            <strong>Installed packs:</strong>{' '}
-            {installedList.length ? installedList.join(', ') : 'None detected in .tessdata-cache'}
-          </p>
-          {diagnostic?.missing_languages && diagnostic.missing_languages.length > 0 && (
-            <div className="alert-amber" style={{ fontSize: '0.88rem' }}>
-              Missing language packs: {diagnostic.missing_languages.join(', ')}. Place <code>.traineddata</code> files in <code>.tessdata-cache/</code> and refresh.
+      {/* Developer options: shown only to a signed-in admin. Routes are
+          also protected server-side with adminOnly (item 4). */}
+      {isAdmin && (
+        <details className="disclosure" style={{ marginTop: '1.25rem' }}>
+          <summary>{p('settings_developers')}</summary>
+          <div className="disclosure-body">
+            <p className="muted" style={{ fontSize: '0.9rem' }}>
+              {fill('settings_ocr_engine_template', {
+                value: diagnostic ? diagnostic.version || 'Tesseract.js' : p('settings_checking'),
+              })}
+            </p>
+            <p className="muted" style={{ fontSize: '0.9rem' }}>
+              {installedList.length
+                ? fill('settings_installed_packs_template', { packs: installedList.join(', ') })
+                : p('settings_no_packs')}
+            </p>
+            {diagnostic?.missing_languages && diagnostic.missing_languages.length > 0 && (
+              <div className="alert-amber" style={{ fontSize: '0.88rem' }}>
+                {fill('settings_missing_packs_before_template', {
+                  packs: diagnostic.missing_languages.join(', '),
+                })}{' '}
+                <code>.traineddata</code> {p('settings_missing_packs_files')}{' '}
+                <code>.tessdata-cache/</code> {p('settings_missing_packs_after')}
+              </div>
+            )}
+            <div className="btn-row" style={{ marginBottom: '0.9rem' }}>
+              <button type="button" className="btn btn-small" onClick={onRefreshDiagnostics}>
+                {p('settings_refresh_ocr')}
+              </button>
             </div>
-          )}
-          <div className="btn-row" style={{ marginBottom: '0.9rem' }}>
-            <button type="button" className="btn btn-small" onClick={onRefreshDiagnostics}>
-              Refresh OCR availability
-            </button>
-          </div>
 
-          <AIConnection enabled={devUseAI} onChange={setDevUseAI} kind="scan" />
-        </div>
-      </details>
+            <AIConnection enabled={devUseAI} onChange={setDevUseAI} kind="scan" languageCode={languageCode} />
+          </div>
+        </details>
+      )}
 
       {pinModalOpen && profile && (
-        <ModalSheet title="Change 4-digit PIN" onClose={() => setPinModalOpen(false)}>
+        <ModalSheet title={p('settings_change_pin_title')} onClose={() => setPinModalOpen(false)} languageCode={languageCode}>
           <form onSubmit={(e) => void handleChangePin(e)}>
             <label className="field-label" htmlFor="cur-pin-0" style={{ marginTop: 0 }}>
-              Current PIN
+              {p('settings_current_pin')}
             </label>
-            <PinInput idPrefix="cur-pin" value={curPin} onChange={setCurPin} ariaLabelPrefix="Current PIN digit" />
+            <PinInput idPrefix="cur-pin" value={curPin} onChange={setCurPin} ariaLabelPrefix={p('settings_current_pin_digit')} languageCode={languageCode} />
 
             <label className="field-label" htmlFor="upd-pin-0">
-              New 4-digit PIN
+              {p('settings_new_pin')}
             </label>
-            <PinInput idPrefix="upd-pin" value={newPin} onChange={setNewPin} ariaLabelPrefix="New PIN digit" />
+            <PinInput idPrefix="upd-pin" value={newPin} onChange={setNewPin} ariaLabelPrefix={p('create_new_pin_digit')} languageCode={languageCode} />
 
             {pinMsg && (
               <div
@@ -332,16 +361,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               disabled={curPin.length !== 4 || newPin.length !== 4}
               style={{ marginTop: '0.75rem' }}
             >
-              Save new PIN
+              {p('settings_save_new_pin')}
             </button>
           </form>
         </ModalSheet>
       )}
 
       {deleteOpen && profile && (
-        <ModalSheet title="Delete profile and reports?" onClose={() => setDeleteOpen(false)}>
+        <ModalSheet title={p('settings_delete_modal_title')} onClose={() => setDeleteOpen(false)} languageCode={languageCode}>
           <p style={{ marginTop: 0 }}>
-            Profile <strong>{profile.name}</strong> and all of its saved reports will be permanently deleted from this device. This cannot be undone.
+            {p('settings_delete_modal_before')} <strong>{profile.name}</strong> {p('settings_delete_modal_after')}
           </p>
           <label className="checkbox-row">
             <input
@@ -349,7 +378,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               checked={deleteConfirmed}
               onChange={(e) => setDeleteConfirmed(e.target.checked)}
             />
-            <span>Yes, delete this profile and its reports</span>
+            <span>{p('settings_yes_delete_profile')}</span>
           </label>
           <div className="btn-stack">
             <button
@@ -358,10 +387,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               disabled={!deleteConfirmed}
               onClick={() => void handleDeleteProfile()}
             >
-              Delete profile
+              {p('common_delete_profile')}
             </button>
             <button type="button" className="btn btn-wide" onClick={() => setDeleteOpen(false)}>
-              Keep it
+              {p('common_keep_it')}
             </button>
           </div>
         </ModalSheet>

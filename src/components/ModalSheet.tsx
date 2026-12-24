@@ -1,4 +1,6 @@
 import React, { useEffect } from 'react';
+import { getPhrase } from '../../shared/phrases';
+import { DisplayLanguage } from '../../shared/types';
 import { CloseIcon } from './Icons';
 
 interface ModalSheetProps {
@@ -6,6 +8,7 @@ interface ModalSheetProps {
   onClose: () => void;
   children: React.ReactNode;
   ariaLabel?: string;
+  languageCode?: DisplayLanguage;
 }
 
 /**
@@ -17,6 +20,7 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
   onClose,
   children,
   ariaLabel,
+  languageCode = 'en',
 }) => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -43,7 +47,7 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
             type="button"
             className="btn-icon"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={getPhrase('common_close', languageCode)}
           >
             <CloseIcon size={19} />
           </button>

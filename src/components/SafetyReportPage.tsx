@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { cropRows } from '../../shared/cropRows';
+import { getPhrase } from '../../shared/phrases';
 import {
   DisplayLanguage,
   ExtractedField,
@@ -81,6 +82,12 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
   onGoQa,
   onDownloadPdf,
 }) => {
+  const p = (k: string) => getPhrase(k, languageCode);
+  const fill = (k: string, vars: Record<string, string>) => {
+    let out = p(k);
+    for (const [kk, vv] of Object.entries(vars)) out = out.replace(`{${kk}}`, vv);
+    return out;
+  };
   const [cropFilter, setCropFilter] = useState(initialCropFilter);
   const [clips, setClips] = useState<Record<string, EvidenceClipResult>>({});
   const [audioMsg, setAudioMsg] = useState('');
@@ -140,16 +147,16 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
   if (!scan) {
     return (
       <div className="card" style={{ maxWidth: '520px' }}>
-        <h1>No report yet</h1>
-        <p className="muted">Scan a label first to see its safety summary, dose box, and printed evidence.</p>
+        <h1>{p('report_no_report_heading')}</h1>
+        <p className="muted">{p('report_no_report_body')}</p>
         <div className="btn-row" style={{ marginTop: '1rem' }}>
           <button type="button" className="btn btn-primary" onClick={onGoScan}>
             <CameraIcon size={18} />
-            <span>Scan a label</span>
+            <span>{p('home_scan_btn')}</span>
           </button>
           {!isHttpMode() && (
             <button type="button" className="btn" onClick={onRunDemo}>
-              Try a sample
+              {p('home_sample_btn')}
             </button>
           )}
         </div>
@@ -166,12 +173,18 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
       : idCard?.status === FieldStatus.READ_OK && idCard.value
       ? idCard.value
       : fertilizer
-      ? 'Fertilizer label'
-      : 'Pesticide label';
+      ? `${p('common_fertilizer')} ${p('common_label')}`
+      : `${p('common_pesticide')} ${p('common_label')}`;
 
+  const frontBackWord = (side: string) =>
+    side === 'front'
+      ? p('scan_front_side')
+      : side === 'back'
+      ? p('scan_back_side')
+      : side;
   const pagesText = scan.source_images.length
-    ? Array.from(new Set(scan.source_images.map((s) => s.side))).join(' and ')
-    : 'no photo saved';
+    ? Array.from(new Set(scan.source_images.map((s) => s.side))).map(frontBackWord).join(` ${p('report_between')} `)
+    : p('report_no_photo_saved');
 
   const shouldShowField = (name: string): boolean => {
     const field = scan.fields[name];
@@ -223,7 +236,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
         ocr_confidence: null,
         validation_notes: [],
         candidate_values: [],
-        recommended_action: 'Not detected by scan. Check the printed label.',
+        recommended_action: p('status_NOT_DETECTED'),
       });
     }
   }
@@ -236,7 +249,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
     if (speaking) {
       stopOfflineSpeech();
       setSpeaking(false);
-      setAudioMsg('Audio stopped.');
+      setAudioMsg(p('report_audio_stopped'));
       return;
     }
     if (!canSpeak) return;
@@ -252,7 +265,8 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
     const sideLabel = sourceSideLabel(
       scan,
       card.bounding_boxes[0]?.image_id || scan.fields[card.field_name]?.source_image_id,
-      scan.fields[card.field_name]?.source_page
+      scan.fields[card.field_name]?.source_page,
+      languageCode
     );
 
     if (card.status === FieldStatus.CONFLICT) {
@@ -263,7 +277,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
           style={{ marginTop: '0.5rem' }}
           onClick={() => setConflictCard(card)}
         >
-          Compare front and back
+          {p('report_compare_front_back')}
         </button>
       );
     }
@@ -275,8 +289,8 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
           className="proof-btn"
           onClick={() => setEvidenceCard(card)}
         >
-          <img src={clip.dataUrl} alt={`Printed line for ${card.title}`} className="proof-clip" />
-          <small>{sideLabel}. Tap to see on photo</small>
+          <img src={clip.dataUrl} alt={fill('report_evidence_alt_template', { title: card.title })} className="proof-clip" />
+          <small>{sideLabel}. {p('report_tap_evidence')}</small>
         </button>
       );
     }
@@ -296,7 +310,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
                   style={{ fontSize: 'inherit', padding: 0 }}
                   onClick={() => setEvidenceCard(card)}
                 >
-                  Tap to see on photo
+                  {p('report_tap_evidence')}
                 </button>
               </>
             ) : null}
@@ -320,7 +334,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
       <div key={fieldName} id={`field-${fieldName}`} className="report-row">
         <div className="report-row-head">
           <span className="report-row-label">{card.title}</span>
-          <StatusChip status={card.status} />
+          <StatusChip status={card.status} languageCode={languageCode} />
         </div>
 
         {isConflict ? (
@@ -328,7 +342,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
             <div className="conflict-grid">
               {(card.candidate_values.length ? card.candidate_values.slice(0, 2) : []).map((cand, idx) => (
                 <div key={idx} className="conflict-card">
-                  <small>{sourceSideLabel(scan, cand.source_image_id, null)}</small>
+                  <small>{sourceSideLabel(scan, cand.source_image_id, null, languageCode)}</small>
                   <strong className="conflict-val">{cand.value}</strong>
                   {cand.source_quotation && (
                     <pre className="quote-box" style={{ marginBottom: 0 }}>“{cand.source_quotation}”</pre>
@@ -337,7 +351,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
               ))}
             </div>
             <small style={{ marginTop: '0.45rem', color: 'var(--danger)', fontWeight: 700 }}>
-              The app does not choose between them. Check the bottle and ask an agri officer.
+              {p('report_conflict_between_note')}
             </small>
             {renderEvidenceArea(card)}
           </div>
@@ -352,13 +366,13 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
                 return (
                   <>
                     <label className="field-label" htmlFor="report-crop-filter" style={{ marginTop: 0 }}>
-                      Filter printed crop rows
+                      {p('report_filter_crop_rows')}
                     </label>
                     <input
                       id="report-crop-filter"
                       type="text"
                       className="text-input"
-                      placeholder="e.g. Cotton or Maize"
+                      placeholder={p('report_crop_placeholder')}
                       value={cropFilter}
                       onChange={(e) => setCropFilter(e.target.value)}
                       style={{ maxWidth: '320px' }}
@@ -367,8 +381,8 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
                       <table className="dose-table">
                         <thead>
                           <tr>
-                            <th>Crop</th>
-                            <th>Printed rate, timing and water instructions</th>
+                            <th>{p('report_crop_header')}</th>
+                            <th>{p('report_crop_instructions_header')}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -383,7 +397,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
                     </div>
                     {filtered.length === 0 && (
                       <p className="muted" style={{ marginTop: '0.5rem' }}>
-                        No matching crop in the extracted text. Clear the filter to see all printed rows.
+                        {p('report_no_matching_crop')}
                       </p>
                     )}
                   </>
@@ -423,7 +437,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
           </>
         ) : (
           <p className="muted" style={{ margin: '0.35rem 0 0' }}>
-            {card.action || 'Not detected by scan. Check the printed label.'}
+            {card.action || p('status_NOT_DETECTED')}
           </p>
         )}
       </div>
@@ -456,34 +470,34 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
   return (
     <div className="report-layout">
       <div>
-        {synthetic && <span className="sample-pill">Sample data: fictional product</span>}
+        {synthetic && <span className="sample-pill">{p('report_sample_pill')}</span>}
         <h1>{title}</h1>
         <p className="muted" style={{ marginTop: 0 }}>
-          {fertilizer ? 'Fertilizer' : 'Pesticide'}. Scanned {formatShortDate(scan.created_at)}, {pagesText}.
+          {fertilizer ? p('common_fertilizer') : p('common_pesticide')}. {fill('report_scanned_template', { date: formatShortDate(scan.created_at) })}, {pagesText}.
         </p>
 
         {synthetic && (
           <div className="alert-slate">
-            <strong>Synthetic demonstration, not a real product.</strong> Live OCR was bypassed, so no photo clips or boxes are shown.
+            <strong>{p('report_synthetic_title')}</strong> {p('report_synthetic_body')}
           </div>
         )}
         {scan.ai_analysis && (
           <div className="alert-slate">
             <strong>
               {scan.ai_analysis.mode === 'hybrid'
-                ? `Hybrid scan — ${scan.ai_analysis.provider === 'gemini' ? 'Gemini' : 'OpenAI'} Vision used`
+                ? fill('report_hybrid_scan_template', {
+                    provider: scan.ai_analysis.provider === 'gemini' ? 'Gemini' : 'OpenAI',
+                  })
                 : scan.ai_analysis.mode === 'fallback'
-                ? 'Offline fallback — cloud AI unavailable'
-                : 'Offline scan'}
+                ? p('report_offline_fallback')
+                : p('report_offline_scan')}
             </strong>
             <p style={{ margin: '0.2rem 0 0' }}>{scan.ai_analysis.message}</p>
           </div>
         )}
         {categoryWarning && <div className="alert-amber">{categoryWarning}</div>}
         {languageCode !== 'en' && (
-          <div className="alert-slate">
-            Original printed text is shown as printed and is never automatically translated.
-          </div>
+          <div className="alert-slate">{p('report_original_not_translated')}</div>
         )}
 
         {/* Check these on the bottle */}
@@ -492,7 +506,10 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
             <div className="check-box-title">
               <HazardIcon size={18} />
               <span>
-                Check {checkFields.length} {checkFields.length === 1 ? 'thing' : 'things'} on the bottle
+                {fill(
+                  checkFields.length === 1 ? 'report_check_things_one_template' : 'report_check_things_many_template',
+                  { count: String(checkFields.length) }
+                )}
               </span>
             </div>
             {checkFields.map((f) => {
@@ -514,43 +531,43 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
                   }}
                 >
                   <span>
-                    <strong>{titleText}:</strong> {friendlyStatus(f.status)}
+                    <strong>{titleText}:</strong> {p(`status_${f.status}`) === `status_${f.status}` ? friendlyStatus(f.status) : p(`status_${f.status}`)}
                   </span>
-                  <StatusChip status={f.status} />
+                  <StatusChip status={f.status} languageCode={languageCode} />
                 </button>
               );
             })}
           </div>
         )}
 
-        {renderSection('sec-safety', 'Safety first', [...SAFETY_FIELDS, ...extraConflicts])}
-        {renderSection('sec-use', 'Use on the crop', USE_FIELDS)}
-        {renderSection('sec-storage', 'Storage and disposal', STORAGE_FIELDS)}
-        {renderSection('sec-about', 'About the product', ABOUT_FIELDS)}
+        {renderSection('sec-safety', p('report_sec_safety'), [...SAFETY_FIELDS, ...extraConflicts])}
+        {renderSection('sec-use', p('report_sec_crop'), USE_FIELDS)}
+        {renderSection('sec-storage', p('report_sec_storage'), STORAGE_FIELDS)}
+        {renderSection('sec-about', p('report_sec_about'), ABOUT_FIELDS)}
 
         <details className="disclosure" style={{ marginTop: '1.25rem' }}>
-          <summary>Show all scanned text</summary>
+          <summary>{p('report_raw_text')}</summary>
           <div className="disclosure-body">
             <p className="muted" style={{ fontSize: '0.88rem' }}>
-              {scanSource || 'Active report'} · Scan ID: <code>{scan.scan_id}</code>
+              {scanSource || p('report_active_report')} · {p('report_scan_id_label')} <code>{scan.scan_id}</code>
             </p>
             <p className="muted" style={{ fontSize: '0.88rem' }}>
-              <strong>Read from label means:</strong> {READ_OK_DISCLAIMER}
+              <strong>{p('report_read_from_label_means')}</strong> {READ_OK_DISCLAIMER}
             </p>
-            <pre className="raw-pre">{scan.raw_ocr_text || 'No raw text available.'}</pre>
+            <pre className="raw-pre">{scan.raw_ocr_text || p('report_no_raw_text')}</pre>
           </div>
         </details>
       </div>
 
       {/* Desktop sticky 280px action rail */}
-      <aside className="report-side" aria-label="Report actions">
+      <aside className="report-side" aria-label={p('report_actions_aria')}>
         <button
           type="button"
           className="btn btn-primary btn-wide"
           onClick={() => setPdfModalOpen(true)}
         >
           <DownloadIcon size={18} />
-          <span>Download PDF report</span>
+          <span>{p('report_download_pdf')}</span>
         </button>
 
         <button
@@ -560,35 +577,35 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
           onClick={handleToggleSpeech}
         >
           <VolumeIcon size={18} />
-          <span>{speaking ? 'Stop reading' : 'Read safety warnings aloud'}</span>
+          <span>{speaking ? p('report_stop_reading') : p('report_listen_btn')}</span>
         </button>
         {!canSpeak && (
-          <small>Read aloud needs an English offline voice installed on this device.</small>
+          <small>{p('report_no_voice_note')}</small>
         )}
         {audioMsg && <small role="status">{audioMsg}</small>}
 
         <button type="button" className="btn btn-wide" onClick={onGoQa}>
-          Ask about this label
+          {p('report_ask_btn')}
         </button>
 
         <div className="report-jump">
-          <a href="#sec-safety">Safety first</a>
-          <a href="#sec-use">Use on the crop</a>
-          <a href="#sec-storage">Storage and disposal</a>
-          <a href="#sec-about">About the product</a>
+          <a href="#sec-safety">{p('report_sec_safety')}</a>
+          <a href="#sec-use">{p('report_sec_crop')}</a>
+          <a href="#sec-storage">{p('report_sec_storage')}</a>
+          <a href="#sec-about">{p('report_sec_about')}</a>
         </div>
 
         {hasThumbs && thumbEntries.length > 0 && (
           <div className="report-thumbs">
             {thumbEntries.map(([id, t]) => (
-              <img key={id} src={t.dataUrl} alt={`Scanned label page ${id}`} />
+              <img key={id} src={t.dataUrl} alt={fill('report_scanned_page_alt_template', { id })} />
             ))}
           </div>
         )}
 
         <button type="button" className="btn btn-small btn-wide" onClick={onGoScan}>
           <CameraIcon size={16} />
-          <span>Scan another label</span>
+          <span>{p('report_scan_another')}</span>
         </button>
       </aside>
 
@@ -599,10 +616,10 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
           className="btn"
           disabled={!canSpeak}
           onClick={handleToggleSpeech}
-          aria-label={canSpeak ? 'Read safety warnings aloud' : 'Read aloud unavailable (no local English voice)'}
+          aria-label={canSpeak ? p('report_listen_btn') : p('report_read_aloud_unavailable')}
         >
           <VolumeIcon size={18} />
-          <span>{speaking ? 'Stop' : 'Listen'}</span>
+          <span>{speaking ? p('report_stop_short') : p('report_listen_short')}</span>
         </button>
         <button
           type="button"
@@ -610,7 +627,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
           onClick={() => setPdfModalOpen(true)}
         >
           <DownloadIcon size={18} />
-          <span>Download PDF</span>
+          <span>{p('report_download_pdf_short')}</span>
         </button>
       </div>
 
@@ -619,6 +636,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
         <ModalSheet
           title={evidenceCard.title}
           onClose={() => setEvidenceCard(null)}
+          languageCode={languageCode}
         >
           <div className="evidence-stage">
             <EvidenceCanvas
@@ -629,6 +647,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
               boxes={evidenceCard.bounding_boxes}
               thumbnails={thumbnails}
               largeView
+              languageCode={languageCode}
             />
           </div>
           {evidenceCard.value && (
@@ -639,13 +658,14 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
               scan,
               evidenceCard.bounding_boxes[0]?.image_id ||
                 scan.fields[evidenceCard.field_name]?.source_image_id,
-              scan.fields[evidenceCard.field_name]?.source_page
+              scan.fields[evidenceCard.field_name]?.source_page,
+              languageCode
             )}
-            . The green box marks the words used. OCR word confidence is not a safety rating.
+            . {p('report_evidence_box_note')}
           </small>
           <div style={{ marginTop: '1rem' }}>
             <button type="button" className="btn btn-wide" onClick={() => setEvidenceCard(null)}>
-              Close
+              {p('common_close')}
             </button>
           </div>
         </ModalSheet>
@@ -654,14 +674,15 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
       {/* Screen 12: Conflict modal / bottom sheet */}
       {conflictCard && (
         <ModalSheet
-          title="Front and back differ"
+          title={p('status_chip_CONFLICT')}
           onClose={() => setConflictCard(null)}
+          languageCode={languageCode}
         >
           <p className="muted" style={{ marginTop: 0 }}>{conflictCard.title}</p>
           <div className="conflict-grid">
             {conflictCard.candidate_values.map((cand, idx) => (
               <div key={idx} className="conflict-card">
-                <small>{sourceSideLabel(scan, cand.source_image_id, null)}</small>
+                <small>{sourceSideLabel(scan, cand.source_image_id, null, languageCode)}</small>
                 <strong className="conflict-val">{cand.value}</strong>
                 {cand.source_quotation && (
                   <pre className="quote-box" style={{ marginBottom: 0 }}>“{cand.source_quotation}”</pre>
@@ -669,15 +690,13 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
               </div>
             ))}
           </div>
-          <p style={{ marginTop: '0.85rem', fontWeight: 600 }}>
-            The app does not choose between them. Look at the bottle and ask an agri officer before use.
-          </p>
+          <p style={{ marginTop: '0.85rem', fontWeight: 600 }}>{p('report_conflict_modal_body')}</p>
           <button
             type="button"
             className="btn btn-primary btn-wide"
             onClick={() => setConflictCard(null)}
           >
-            I will check the bottle
+            {p('report_i_will_check_bottle')}
           </button>
         </ModalSheet>
       )}
@@ -685,14 +704,15 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
       {/* Screen 18: PDF ready modal / bottom sheet (SINGLE FORMAT ONLY) */}
       {pdfModalOpen && (
         <ModalSheet
-          title="Your PDF report is ready"
+          title={p('pdf_ready_heading')}
           onClose={() => setPdfModalOpen(false)}
+          languageCode={languageCode}
         >
           <div className="file-box">
             <ReportIcon size={24} />
             <div>
               <strong>{pdfFilename}</strong>
-              <small>A4, safety summary first</small>
+              <small>{p('report_pdf_sub')}</small>
             </div>
           </div>
           <button
@@ -704,11 +724,9 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
             }}
           >
             <DownloadIcon size={18} />
-            <span>Download PDF</span>
+            <span>{p('report_download_pdf_short')}</span>
           </button>
-          <small style={{ marginTop: '0.65rem' }}>
-            Print it or share it with an agri officer. It is not an official safety certificate.
-          </small>
+          <small style={{ marginTop: '0.65rem' }}>{p('pdf_ready_note')}</small>
         </ModalSheet>
       )}
     </div>

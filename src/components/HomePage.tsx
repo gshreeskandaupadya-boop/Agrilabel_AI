@@ -5,6 +5,7 @@ import {
   ProfileSummary,
   ScanHistoryEntry,
 } from '../../shared/types';
+import { getPhrase } from '../../shared/phrases';
 import { formatShortDate } from '../utils/resultPresentation';
 import { isHttpMode } from '../utils/apiMode';
 import { CameraIcon } from './Icons';
@@ -21,6 +22,7 @@ interface HomePageProps {
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
+  languageCode,
   profile,
   recentEntries,
   onGoScan,
@@ -29,32 +31,34 @@ export const HomePage: React.FC<HomePageProps> = ({
   onGoHistory,
 }) => {
   const recent = recentEntries.slice(0, 5);
-  const greetingName = profile ? profile.name : 'Guest';
+  const greetingName = profile ? profile.name : getPhrase('common_guest', languageCode);
+  const p = (k: string) => getPhrase(k, languageCode);
+  const categoryWord = (cat: string) => p(cat === 'fertilizer' || cat === 'Fertilizer' ? 'common_fertilizer' : 'common_pesticide');
 
   return (
     <div>
-      <h1>Hello, {greetingName}</h1>
-      <p className="lead">Keep the bottle or bag with you, then scan its label.</p>
+      <h1>{p('home_greeting_template').replace('{name}', greetingName)}</h1>
+      <p className="lead">{p('home_sub')}</p>
 
       <div className="hero-scan">
         <div className="hero-scan-copy">
-          <h2>Scan a label</h2>
-          <p>Take a photo of the front, and the back if it has text.</p>
+          <h2>{p('home_scan_title')}</h2>
+          <p>{p('home_scan_body')}</p>
           <div className="btn-row">
             <button type="button" className="btn btn-primary" onClick={onGoScan}>
               <CameraIcon size={18} />
-              <span>Scan a label</span>
+              <span>{p('home_scan_btn')}</span>
             </button>
             {!isHttpMode() && (
               <button type="button" className="btn" onClick={onRunDemo}>
-                Try a sample
+                {p('home_sample_btn')}
               </button>
             )}
           </div>
         </div>
         <img
           src="/assets/demo/synthetic_label.png"
-          alt="Sample synthetic label illustration"
+          alt={p('home_sample_alt')}
           className="hero-tilt"
         />
       </div>
@@ -68,25 +72,21 @@ export const HomePage: React.FC<HomePageProps> = ({
           marginBottom: '0.6rem',
         }}
       >
-        <h2 style={{ margin: 0 }}>Recent reports</h2>
+        <h2 style={{ margin: 0 }}>{p('home_recent')}</h2>
         {recentEntries.length > 5 && (
           <button type="button" className="link-btn" onClick={onGoHistory}>
-            See all ({recentEntries.length})
+            {p('home_see_all_template').replace('{count}', String(recentEntries.length))}
           </button>
         )}
       </div>
 
       {!profile ? (
         <div className="card">
-          <p style={{ margin: 0, color: 'var(--muted)' }}>
-            Guest session: reports are temporary and are not saved after you end the session.
-          </p>
+          <p style={{ margin: 0, color: 'var(--muted)' }}>{p('home_guest_note')}</p>
         </div>
       ) : recent.length === 0 ? (
         <div className="card">
-          <p style={{ margin: 0, color: 'var(--muted)' }}>
-            No saved reports yet. Scan your first label.
-          </p>
+          <p style={{ margin: 0, color: 'var(--muted)' }}>{p('home_empty')}</p>
         </div>
       ) : (
         <div className="list-card">
@@ -97,20 +97,20 @@ export const HomePage: React.FC<HomePageProps> = ({
             return (
               <div key={entry.scan_id} className="list-row">
                 <div className="list-row-main">
-                  <strong>{entry.product_name || `${entry.product_category} label`}</strong>
+                  <strong>{entry.product_name || `${categoryWord(entry.product_category)} ${p('common_label')}`}</strong>
                   <div className="list-row-meta">
                     <span>{formatShortDate(entry.scan_date)}</span>
                     <span>·</span>
-                    <span style={{ textTransform: 'capitalize' }}>{entry.product_category}</span>
+                    <span>{categoryWord(entry.product_category)}</span>
                   </div>
                 </div>
-                <StatusChip status={topStatus} />
+                <StatusChip status={topStatus} languageCode={languageCode} />
                 <button
                   type="button"
                   className="btn btn-small"
                   onClick={() => onOpenReport(entry.scan_id)}
                 >
-                  Open
+                  {p('common_open')}
                 </button>
               </div>
             );
@@ -119,10 +119,8 @@ export const HomePage: React.FC<HomePageProps> = ({
       )}
 
       <div className="not-do-note">
-        <strong>What this app will not do</strong>
-        <p>
-          It does not calculate doses, choose a spray, name a crop disease, pick a winner between front and back, or approve tank mixing.
-        </p>
+        <strong>{p('home_wont_do_title')}</strong>
+        <p>{p('home_wont_do_body')}</p>
       </div>
     </div>
   );

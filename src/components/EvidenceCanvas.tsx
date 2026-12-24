@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { BoundingBox, EVIDENCE_UNAVAILABLE_MESSAGE, OCRWord } from '../../shared/types';
+import { getPhrase } from '../../shared/phrases';
+import { BoundingBox, DisplayLanguage, OCRWord } from '../../shared/types';
 
 interface EvidenceCanvasProps {
   imageId: string | null | undefined;
@@ -8,6 +9,7 @@ interface EvidenceCanvasProps {
   thumbnails: Record<string, { dataUrl: string; width: number; height: number }>;
   largeView?: boolean;
   numbered?: boolean;
+  languageCode?: DisplayLanguage;
 }
 
 export const EvidenceCanvas: React.FC<EvidenceCanvasProps> = ({
@@ -17,6 +19,7 @@ export const EvidenceCanvas: React.FC<EvidenceCanvasProps> = ({
   thumbnails,
   largeView = false,
   numbered = true,
+  languageCode = 'en',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const thumb = imageId ? thumbnails[imageId] : undefined;
@@ -85,13 +88,13 @@ export const EvidenceCanvas: React.FC<EvidenceCanvasProps> = ({
   if (!imageId || !thumb) {
     return (
       <p className="caption">
-        Source image preview unavailable (synthetic demo or reopened summary).
+        {getPhrase('evidence_preview_unavailable', languageCode)}
       </p>
     );
   }
 
   if (matchedBoxes.length === 0 && matchedWords.length === 0) {
-    return <div className="alert alert-info">{EVIDENCE_UNAVAILABLE_MESSAGE}</div>;
+    return <div className="alert alert-info">{getPhrase('evidence_unavailable', languageCode)}</div>;
   }
 
   return (
