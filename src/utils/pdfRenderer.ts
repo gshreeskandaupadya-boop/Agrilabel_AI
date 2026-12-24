@@ -5,9 +5,22 @@ import { computeRenderScale } from './pdfRenderPlan';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
+// pdf.js loads image decoders (JPEG2000/JBIG2 wasm + JS fallbacks),
+// standard fonts, CMaps and ICC profiles from these per-document
+// factory URLs. Without serving them, pages whose label art uses
+// JPEG2000/JBIG2 compression render blank in the browser and OCR
+// reads nothing. Assets are vendored under public/pdfjs (copied
+// from pdfjs-dist) and passed to getDocument below.
+const PDFJS_ASSET_URLS = {
+  wasmUrl: '/pdfjs/wasm/',
+  standardFontDataUrl: '/pdfjs/standard_fonts/',
+  cMapUrl: '/pdfjs/cmaps/',
+  iccUrl: '/pdfjs/iccs/',
+} as const;
+
 export async function renderPdfToPngFiles(pdfFile: File): Promise<File[]> {
   const arrayBuffer = await pdfFile.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer, ...PDFJS_ASSET_URLS });
   const pdf = await loadingTask.promise;
   const outputFiles: File[] = [];
 

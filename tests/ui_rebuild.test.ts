@@ -457,3 +457,22 @@ test('PDF render plan caps huge-format pages inside mobile canvas limits', () =>
   assert.equal(computeRenderScale(0, 0), PDF_RENDER_SCALE);
   assert.equal(computeRenderScale(Number.NaN, 100), PDF_RENDER_SCALE);
 });
+
+test('pdf.js runtime assets are vendored and wired for browser PDF rendering', () => {
+  // Without these served assets, pdf.js cannot decode JPEG2000/JBIG2
+  // label art in the browser and rendered PDF pages come out blank.
+  for (const rel of [
+    'public/pdfjs/wasm/openjpeg.wasm',
+    'public/pdfjs/wasm/jbig2.wasm',
+    'public/pdfjs/wasm/openjpeg_nowasm_fallback.js',
+    'public/pdfjs/standard_fonts/LiberationSans-Regular.ttf',
+    'public/pdfjs/cmaps/78-H.bcmap',
+    'public/pdfjs/iccs/CGATS001Compat-v2-micro.icc',
+  ]) {
+    assert.ok(fs.existsSync(path.join(process.cwd(), rel)), `${rel} must exist`);
+  }
+  const renderer = fs.readFileSync(path.join(process.cwd(), 'src/utils/pdfRenderer.ts'), 'utf8');
+  assert.ok(renderer.includes("wasmUrl: '/pdfjs/wasm/'"));
+  assert.ok(renderer.includes("standardFontDataUrl: '/pdfjs/standard_fonts/'"));
+  assert.ok(renderer.includes("cMapUrl: '/pdfjs/cmaps/'"));
+});

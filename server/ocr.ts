@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { createWorker, PSM } from 'tesseract.js';
 import { extractPdfText } from './pdfText.js';
+import { renderPdfPageImages } from './pdfRender.js';
 import {
   OCRDiagnostic,
   OCRScanResult,
@@ -471,6 +472,74 @@ async function scanOcrInternal(
         error,
       });
     }
+    // Fallback: the browser-rendered pages OCR'd to nothing (blank
+    // renders, e.g. JPEG2000/JBIG2 art the browser could not decode),
+    // but the original PDF was uploaded — render it here and OCR the
+    // server-rendered pages instead of giving up on the label.
+    if (
+      input.originalPdf &&
+      input.rotationDeg === 0 &&
+      sources.slice(sideStart).every((s) => !s.raw_text.trim())
+    ) {
+      try {
+        const renderedPages = await renderPdfPageImages(input.originalPdf);
+        const count = Math.min(renderedPages.length, sources.length - sideStart);
+        for (let i = 0; i < count; i++) {
+          const source = sources[sideStart + i];
+          const loaded = await loadImageBuffer(
+            renderedPages[i],
+            `server-render_p${source.page}.png`,
+            side,
+            side,
+            0,
+            source.page
+          );
+          loadedPages[sideStart + i] = loaded;
+          const { report: quality, isBlank } = await assessImageQuality(loaded.buffer, 0);
+          const block =
+            isBlank || (quality.is_blurry && (quality.is_too_dark || quality.is_too_bright));
+          const prep = await preprocessForOcr(loaded.buffer, loaded.width, loaded.height, isBlank);
+          source.filename = loaded.filename;
+          source.original_width = loaded.width;
+          source.original_height = loaded.height;
+          source.processed_width = prep.processedWidth;
+          source.processed_height = prep.processedHeight;
+          source.scale_x = prep.scaleX;
+          source.scale_y = prep.scaleY;
+          source.quality = quality;
+          source.quality_status = block
+            ? 'REUPLOAD_REQUIRED'
+            : quality.warnings.length > 0
+              ? 'WARNING'
+              : 'ACCEPTABLE';
+          if (!block) {
+            const ocrOut = await recognizeProcessedImage(
+              prep.processedBuffer,
+              loaded.buffer,
+              source.source_id,
+              source.page,
+              languages,
+              prep.scaleX,
+              prep.scaleY,
+              loaded.width,
+              loaded.height
+            );
+            source.raw_text = ocrOut.result.fullText;
+            source.words = ocrOut.result.words;
+            source.error = ocrOut.error;
+            if (ocrOut.warnings.length) source.warnings.push(...ocrOut.warnings);
+          }
+          if (source.raw_text.trim()) {
+            source.warnings.push(
+              'Page image sent by the browser was unreadable; this page was rendered on the server from the uploaded PDF.'
+            );
+          }
+        }
+      } catch {
+        // Keep the original sources; embedded PDF text may still apply.
+      }
+    }
+
     if (input.originalPdf && input.rotationDeg === 0) {
       try {
         const sideSources = sources.slice(sideStart);
@@ -507,9 +576,15 @@ async function scanOcrInternal(
     'ಕೀಟನಾಶಕ',
   ];
 
+  const hasReadableText = (s: OCRSourceResult) =>
+    Boolean(s.raw_text.trim() || s.embedded_pdf_text?.trim());
   const status: OCRScanResult['status'] = sources.some((s) => Boolean(s.error))
     ? 'ERROR'
-    : sources.some((s) => s.quality_status === 'REUPLOAD_REQUIRED' || !s.raw_text.trim())
+    : sources.some(
+        (s) =>
+          !hasReadableText(s) ||
+          (s.quality_status === 'REUPLOAD_REQUIRED' && !s.embedded_pdf_text?.trim())
+      )
       ? 'REUPLOAD_REQUIRED'
       : 'OCR_COMPLETE';
 
