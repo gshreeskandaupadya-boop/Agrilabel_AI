@@ -214,7 +214,10 @@ export function reportFromOcr(
 ): { report: LabelScanResult; isNonAg: boolean } {
   const errors = ocr.sources.filter((s) => s.error).map((s) => s.error);
   if (errors.length) throw new Error(errors.join(' '));
-  if (!ocr.sources.length || ocr.sources.some((s) => !s.raw_text.trim())) {
+  if (
+    !ocr.sources.length ||
+    ocr.sources.some((s) => !s.raw_text.trim() && !s.embedded_pdf_text?.trim())
+  ) {
     throw new Error('No complete OCR text is available. Please retake or replace the image.');
   }
   if (ocr.status !== 'OCR_COMPLETE') {
@@ -224,6 +227,10 @@ export function reportFromOcr(
   }
 
   for (const source of ocr.sources) {
+    // A source with no OCR text but readable embedded PDF text (e.g. the
+    // browser-rendered page image was blank) is read from the PDF text
+    // layer; photo quality scores do not apply to it.
+    if (!source.raw_text.trim() && source.embedded_pdf_text?.trim()) continue;
     if (
       source.quality.is_blurry ||
       source.quality.is_too_dark ||
@@ -246,8 +253,10 @@ export function reportFromOcr(
   const pages: TextPage[] = ocr.sources.map((s) => ({
     source_id: s.source_id,
     page: s.page,
-    text: s.raw_text,
-    words: s.words,
+    // Embedded PDF text is the readable source when OCR found nothing
+    // (blank browser render); its words carry the evidence boxes.
+    text: s.raw_text.trim() ? s.raw_text : (s.embedded_pdf_text ?? ''),
+    words: s.words.length ? s.words : (s.embedded_pdf_words ?? []),
     embeddedText: s.embedded_pdf_text,
     embeddedWords: s.embedded_pdf_words,
   }));

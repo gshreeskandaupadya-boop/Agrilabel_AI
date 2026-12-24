@@ -129,3 +129,90 @@ test('Safe K two-page PDF: separate label sections, full crop rows and label Q&A
   assert.doesNotMatch(answerLabelQuestion('dose for maize',report).answer,/Apple:/);
   assert.equal(answerLabelQuestion('calculate dose for 2 acres',report).refused,true);
 });
+
+/** Minimal one-page PDF wrapping a JPEG image (no embedded text layer). */
+async function pdfWithJpegImage(jpeg: Buffer, width: number, height: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  const offsets: number[] = [];
+  let pos = 0;
+  const push = (b: string | Buffer) => {
+    const buf = Buffer.isBuffer(b) ? b : Buffer.from(b);
+    chunks.push(buf);
+    pos += buf.length;
+  };
+  push('%PDF-1.4\n');
+  const content = `q ${width} 0 0 ${height} 0 0 cm /Im1 Do Q`;
+  const objs: Array<string | null> = [
+    `<< /Type /Catalog /Pages 2 0 R >>`,
+    `<< /Type /Pages /Kids [3 0 R] /Count 1 >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>`,
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    null,
+  ];
+  const imageHeader = `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`;
+  for (let i = 0; i < objs.length; i++) {
+    offsets[i] = pos;
+    push(`${i + 1} 0 obj\n`);
+    if (i === 4) {
+      push(imageHeader);
+      push(jpeg);
+      push('\nendstream');
+    } else {
+      push(objs[i] as string);
+    }
+    push('\nendobj\n');
+  }
+  const xrefPos = pos;
+  let xref = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const o of offsets) xref += `${String(o).padStart(10, '0')} 00000 n \n`;
+  push(xref + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`);
+  return Buffer.concat(chunks);
+}
+
+async function blankPng(): Promise<Buffer> {
+  return sharp({
+    create: { width: 800, height: 1000, channels: 3, background: '#ffffff' },
+  })
+    .png()
+    .toBuffer();
+}
+
+test('PDF with blank browser-rendered pages but image-only PDF still reads via server render', async () => {
+  const meta = await sharp('tests/fixtures/yaravita-safe-k-page1.png').metadata();
+  const jpeg = await sharp('tests/fixtures/yaravita-safe-k-page1.png').jpeg({ quality: 90 }).toBuffer();
+  const imageOnlyPdf = await pdfWithJpegImage(jpeg, meta.width!, meta.height!);
+  const blank = await blankPng();
+  const { ocrResult } = await scanOcr(
+    {
+      pages: [{ buffer: blank, filename: 'blank_p1.png', page: 1 }],
+      rotationDeg: 0,
+      originalPdf: imageOnlyPdf,
+    },
+    null,
+    ProductCategory.FERTILIZER,
+    ['eng']
+  );
+  assert.equal(ocrResult.status, 'OCR_COMPLETE');
+  assert.ok(ocrResult.sources[0].raw_text.trim().length > 0, 'server-rendered page must OCR');
+  assert.equal(ocrResult.sources[0].embedded_pdf_text, undefined, 'image-only PDF has no text layer');
+  const report = reportFromOcr(ocrResult).report;
+  const readOk = Object.values(report.fields).filter((f) => f.status === 'READ_OK').length;
+  assert.ok(readOk > 0, 'report must contain fields read from the PDF');
+});
+
+test('born-digital PDF with blank browser-rendered pages still reads label fields', async () => {
+  const blank = await blankPng();
+  const { ocrResult } = await scanOcr(
+    {
+      pages: [1, 2].map((page) => ({ buffer: blank, filename: `blank_p${page}.png`, page })),
+      rotationDeg: 0,
+      originalPdf: fs.readFileSync('tests/fixtures/yaravita-safe-k.pdf'),
+    },
+    null,
+    ProductCategory.FERTILIZER,
+    ['eng']
+  );
+  const report = reportFromOcr(ocrResult).report;
+  const readOk = Object.values(report.fields).filter((f) => f.status === 'READ_OK').length;
+  assert.ok(readOk > 0, 'fields must be read despite blank client pages');
+});
