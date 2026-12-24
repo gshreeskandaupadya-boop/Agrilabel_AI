@@ -37,6 +37,12 @@ import {
 import { exportPdfBlob } from '../src/utils/exportReports.js';
 import { renderLocalizedReportPdf } from '../src/utils/reportPdfCanvas.js';
 import { buildLocalizedSpeechSegments, detectScriptLang } from '../src/utils/tts.js';
+import {
+  computeRenderScale,
+  plannedRenderSize,
+  MAX_RENDER_PIXELS,
+  PDF_RENDER_SCALE,
+} from '../src/utils/pdfRenderPlan.js';
 
 function withTempDataDir(fn: (dir: string) => void | Promise<void>) {
   return async () => {
@@ -431,4 +437,23 @@ test('Hindi canvas PDF draws localized headings with the English safety line', a
     drawn.some((d) => d.includes(PHRASE_BANK.languages.hi.phrases['report_sec_safety'])),
     'Hindi section heading must be drawn'
   );
+});
+
+test('PDF render plan caps huge-format pages inside mobile canvas limits', () => {
+  // Ordinary A4 label page: full 200 DPI.
+  assert.equal(computeRenderScale(595, 842), PDF_RENDER_SCALE);
+  const a4 = plannedRenderSize(595, 842);
+  assert.ok(a4.width * a4.height <= MAX_RENDER_PIXELS);
+
+  // Huge-format bag-label page (1923x1481 pt): at 200 DPI uncapped this
+  // is ~22 MP, beyond mobile canvas limits. The plan must shrink it.
+  const uncappedPixels = 1923 * PDF_RENDER_SCALE * (1481 * PDF_RENDER_SCALE);
+  assert.ok(uncappedPixels > MAX_RENDER_PIXELS, 'fixture sanity: uncapped exceeds cap');
+  const big = plannedRenderSize(1923, 1481);
+  assert.ok(big.scale < PDF_RENDER_SCALE);
+  assert.ok(big.width * big.height <= MAX_RENDER_PIXELS + 4096);
+
+  // Degenerate dimensions fall back to the base scale instead of NaN.
+  assert.equal(computeRenderScale(0, 0), PDF_RENDER_SCALE);
+  assert.equal(computeRenderScale(Number.NaN, 100), PDF_RENDER_SCALE);
 });

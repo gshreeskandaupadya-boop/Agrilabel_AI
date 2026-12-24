@@ -13,6 +13,7 @@ import {
   SettingsIcon,
   UserIcon,
 } from './Icons';
+import { GeminiStatusDot } from './GeminiStatusDot';
 
 export type ScreenRoute =
   | 'home'
@@ -36,6 +37,7 @@ interface AppShellChromeProps {
   onNavigate: (next: ScreenRoute) => void;
   onCycleLanguage: () => void;
   onRequestEndSession: () => void;
+  isAdmin?: boolean;
 }
 
 export const DesktopRail: React.FC<AppShellChromeProps> = ({
@@ -44,6 +46,7 @@ export const DesktopRail: React.FC<AppShellChromeProps> = ({
   profile,
   onNavigate,
   onRequestEndSession,
+  isAdmin = false,
 }) => {
   const mainItems: Array<{ id: ScreenRoute; label: string; icon: React.ReactNode }> = [
     { id: 'home', label: getPhrase('nav_home_short', languageCode), icon: <HomeIcon size={20} /> },
@@ -65,6 +68,9 @@ export const DesktopRail: React.FC<AppShellChromeProps> = ({
         <span>
           {getPhrase('app_title', languageCode)}
           <span className="brand-sub">{getPhrase('shell_offline_label_reader', languageCode)}</span>
+        </span>
+        <span className="brand-dot">
+          <GeminiStatusDot languageCode={languageCode} isAdmin={isAdmin} />
         </span>
       </div>
 
@@ -121,28 +127,32 @@ export const MobileTopBar: React.FC<{
   languageCode: DisplayLanguage;
   onCycleLanguage: () => void;
   onOpenSettings: () => void;
-}> = ({ languageCode, onCycleLanguage, onOpenSettings }) => (
+  isAdmin?: boolean;
+}> = ({ languageCode, onCycleLanguage, onOpenSettings, isAdmin = false }) => (
   <header className="mobile-top">
     <div className="brand">
       <LogoMark size={24} />
       <span>{getPhrase('app_title', languageCode)}</span>
     </div>
-    <button
-      type="button"
-      className="lang-btn"
-      onClick={onCycleLanguage}
-      aria-label={getPhrase('shell_change_language_aria', languageCode).replace('{language}', LANG_LABEL[languageCode])}
-    >
-      {LANG_LABEL[languageCode]}
-    </button>
-    <button
-      type="button"
-      className="btn-icon"
-      onClick={onOpenSettings}
-      aria-label={getPhrase('shell_open_settings', languageCode)}
-    >
-      <SettingsIcon size={20} />
-    </button>
+    <div className="mobile-top-actions">
+      <GeminiStatusDot languageCode={languageCode} isAdmin={isAdmin} />
+      <button
+        type="button"
+        className="lang-btn"
+        onClick={onCycleLanguage}
+        aria-label={getPhrase('shell_change_language_aria', languageCode).replace('{language}', LANG_LABEL[languageCode])}
+      >
+        {LANG_LABEL[languageCode]}
+      </button>
+      <button
+        type="button"
+        className="btn-icon"
+        onClick={onOpenSettings}
+        aria-label={getPhrase('shell_open_settings', languageCode)}
+      >
+        <SettingsIcon size={20} />
+      </button>
+    </div>
   </header>
 );
 

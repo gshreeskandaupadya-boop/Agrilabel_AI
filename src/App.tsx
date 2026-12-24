@@ -396,6 +396,7 @@ export function App() {
         onNavigate={setRoute}
         onCycleLanguage={cycleLanguage}
         onRequestEndSession={() => setEndSessionOpen(true)}
+        isAdmin={isAdminUser}
       />
 
       <div className="app-col">
@@ -403,6 +404,7 @@ export function App() {
           languageCode={languageCode}
           onCycleLanguage={cycleLanguage}
           onOpenSettings={() => setRoute('settings')}
+          isAdmin={isAdminUser}
         />
         <SafetyBanner languageCode={languageCode} />
 

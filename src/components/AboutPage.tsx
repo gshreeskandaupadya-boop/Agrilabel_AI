@@ -69,15 +69,9 @@ export const AboutPage: React.FC<AboutPageProps> = ({ languageCode, onRunDemo })
       <details className="disclosure">
         <summary>{p('about_project')}</summary>
         <div className="disclosure-body">
-          <p>
-            <strong>{p('about_architecture_label')}</strong> {p('about_architecture_body')}
-          </p>
-          <p>
-            <strong>{p('about_cloud_ai_label')}</strong> {p('about_cloud_ai_before')} <code>.env</code>{p('about_cloud_ai_after')}
-          </p>
-          <p>
-            <strong>{p('about_fonts_label')}</strong> {p('about_fonts_body')}
-          </p>
+          <p>{p('about_plain_what')}</p>
+          <p>{p('about_plain_cloud')}</p>
+          <p>{p('about_plain_verify')}</p>
           {!isHttpMode() && (
             <button type="button" className="btn btn-small" onClick={onRunDemo}>
               {p('about_try_sample_report')}

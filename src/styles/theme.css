@@ -251,6 +251,129 @@ small, .helper {
   display: block;
 }
 
+/* Gemini live-connection dot beside the logo (header) */
+.brand-dot {
+  margin-left: auto;
+  display: inline-flex;
+}
+
+.mobile-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-left: auto;
+}
+
+.gemini-dot-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.gemini-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+}
+
+.gemini-dot-core {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #9AA3AB;
+  display: block;
+}
+
+.gemini-dot--connected .gemini-dot-core {
+  background: #22C55E;
+  animation: gemini-pulse 1.6s ease-in-out infinite;
+}
+
+.gemini-dot--local .gemini-dot-core {
+  background: #9AA3AB;
+}
+
+.gemini-dot--unreachable .gemini-dot-core {
+  background: #F59E0B;
+}
+
+.gemini-dot--checking .gemini-dot-core {
+  background: #9AA3AB;
+  opacity: 0.55;
+}
+
+@keyframes gemini-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(34, 197, 94, 0);
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gemini-dot--connected .gemini-dot-core {
+    animation: none;
+  }
+}
+
+.gemini-panel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.gemini-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(300px, 86vw);
+  z-index: 61;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(16, 34, 26, 0.25);
+  padding: 0.8rem 0.9rem;
+  display: block;
+  text-align: left;
+  color: var(--ink);
+}
+
+/* Inside the 244px desktop rail the panel must stay within the rail. */
+.brand-dot .gemini-panel {
+  width: min(228px, 86vw);
+}
+
+.gemini-panel-title {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.45rem;
+}
+
+.gemini-panel-body {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.5;
+  margin-bottom: 0.5rem;
+}
+
+.gemini-panel-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .side-nav {
   margin-top: 1.4rem;
   display: flex;
