@@ -6,6 +6,7 @@
       "review_status": "PENDING_TEAM_REVIEW",
       "reviewer": null,
       "phrases": {
+        "app_title": "AgriLabel AI",
         "product_name": "Product Name",
         "active_ingredient": "Active Ingredient",
         "dose_instruction": "Dose Instruction (Verbatim)",
@@ -236,6 +237,7 @@
       "review_status": "PENDING_NATIVE_REVIEW",
       "reviewer": null,
       "phrases": {
+        "app_title": "AgriLabel AI",
         "product_name": "उत्पाद का नाम",
         "active_ingredient": "सक्रिय तत्व",
         "dose_instruction": "खुराक निर्देश (मूल पाठ)",
@@ -466,6 +468,7 @@
       "review_status": "PENDING_NATIVE_REVIEW",
       "reviewer": null,
       "phrases": {
+        "app_title": "AgriLabel AI",
         "product_name": "ಉತ್ಪನ್ನದ ಹೆಸರು",
         "active_ingredient": "ಸಕ್ರಿಯ ಘಟಕ",
         "dose_instruction": "ಪ್ರಮಾಣದ ಸೂಚನೆ (ಮೂಲ ಪಠ್ಯ)",
