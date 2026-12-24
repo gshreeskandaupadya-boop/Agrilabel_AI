@@ -1,8 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   DisplayLanguage,
   LabelScanResult,
-  OCRDiagnostic,
   ProductCategory,
   ProfileSummary,
   QAResponse,
@@ -10,14 +9,12 @@ import {
   ScanHistoryEntry,
 } from '../shared/types';
 import { getPhrase } from '../shared/phrases';
-import { AboutPage } from './components/AboutPage';
 import {
   DesktopRail,
   MobileBottomTabs,
   MobileTopBar,
   ScreenRoute,
 } from './components/AppShellChrome';
-import { AskAgriLabelPage } from './components/AskAgriLabelPage';
 import {
   ClosedSessionScreen,
   CreateProfileScreen,
@@ -25,23 +22,29 @@ import {
   WelcomeScreen,
 } from './components/AuthScreens';
 import { HomePage } from './components/HomePage';
-import { DownloadIcon, HazardIcon, LogoutIcon } from './components/Icons';
-import { ModalSheet } from './components/ModalSheet';
 import { SafetyBanner } from './components/SafetyBanner';
 import { SafetyReportPage } from './components/SafetyReportPage';
-import { ScanHistoryPage } from './components/ScanHistoryPage';
 import {
   ScanLabelPage,
   SideUploadState,
   createEmptySideState,
 } from './components/ScanLabelPage';
-import { SettingsPage, TextScale } from './components/SettingsPage';
-import { EvidenceClipResult } from './utils/evidenceClips';
-import { exportReportPdfBlob, triggerDownload } from './utils/exportReports';
+import type { TextScale } from './components/SettingsPage';
+import { EndSessionModal } from './components/EndSessionModal';
+import { useOcrDiagnostics } from './hooks/useOcrDiagnostics';
+import { useTtsDiagnostics } from './hooks/useTtsDiagnostics';
+
+// Less-used screens load on demand instead of bloating the main bundle.
+const AboutPage = lazy(() => import('./components/AboutPage').then((m) => ({ default: m.AboutPage })));
+const AskAgriLabelPage = lazy(() => import('./components/AskAgriLabelPage').then((m) => ({ default: m.AskAgriLabelPage })));
+const ScanHistoryPage = lazy(() => import('./components/ScanHistoryPage').then((m) => ({ default: m.ScanHistoryPage })));
+const SettingsPage = lazy(() => import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+import type { EvidenceClipResult } from './utils/evidenceClips';
+
 import { buildPdfFilename } from './utils/resultPresentation';
 import { clearSession } from './utils/authFetch';
 import { readSession, writeSession } from './utils/sessionState';
-import { TtsDiagnostics, getTtsDiagnostics, stopOfflineSpeech } from './utils/tts';
+import { stopOfflineSpeech } from './utils/tts';
 
 type GateView = 'welcome' | 'login' | 'create' | 'app' | 'closed';
 
@@ -121,8 +124,8 @@ export function App() {
   const [pdfDownloadedForScan, setPdfDownloadedForScan] = useState<boolean>(saved.pdfDownloadedForScan ?? false);
 
   // Diagnostics & History
-  const [diagnostic, setDiagnostic] = useState<OCRDiagnostic | null>(null);
-  const [ttsDiag, setTtsDiag] = useState<TtsDiagnostics>(() => getTtsDiagnostics());
+  const { diagnostic, loadDiagnostics } = useOcrDiagnostics();
+  const ttsDiag = useTtsDiagnostics();
   const [historyEntries, setHistoryEntries] = useState<ScanHistoryEntry[]>([]);
   const [historyFilters, setHistoryFilters] = useState({ q: '', category: 'all', date: '' });
 
@@ -153,17 +156,6 @@ export function App() {
     writeStored(RATE_KEY, String(readAloudRate));
   }, [readAloudRate]);
 
-  const loadDiagnostics = useCallback(async (refresh = false) => {
-    try {
-      const resp = await fetch(refresh ? '/api/diagnostics/refresh' : '/api/diagnostics', {
-        method: refresh ? 'POST' : 'GET',
-      });
-      if (resp.ok) setDiagnostic((await resp.json()) as OCRDiagnostic);
-    } catch {
-      // Ignore offline check error
-    }
-  }, []);
-
   const loadHistory = useCallback(
     async (profile: ProfileSummary | null, filters?: { q: string; category: string; date: string }) => {
       if (!profile) {
@@ -189,23 +181,6 @@ export function App() {
     },
     [historyFilters]
   );
-
-  useEffect(() => {
-    void loadDiagnostics(false);
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      const updateVoices = () => setTtsDiag(getTtsDiagnostics());
-      // Read the voice list right away. Some browsers only populate it
-      // after voiceschanged fires or after a short delay, so also listen
-      // for that event and retry a few times over the first seconds.
-      updateVoices();
-      window.speechSynthesis.addEventListener('voiceschanged', updateVoices);
-      const retries = [300, 1000, 2000, 3500].map((ms) => window.setTimeout(updateVoices, ms));
-      return () => {
-        window.speechSynthesis.removeEventListener('voiceschanged', updateVoices);
-        retries.forEach((id) => window.clearTimeout(id));
-      };
-    }
-  }, [loadDiagnostics]);
 
   // After a refresh, reload the signed-in profile's history.
   useEffect(() => {
@@ -301,6 +276,8 @@ export function App() {
   };
 
   const handleDownloadPdfForScan = async (scan: LabelScanResult, clips: Record<string, EvidenceClipResult>) => {
+    // jsPDF is large: load the PDF exporter only when a report is downloaded.
+    const { exportReportPdfBlob, triggerDownload } = await import('./utils/exportReports');
     const blob = await exportReportPdfBlob({ ...scan, language: languageCode }, clips);
     triggerDownload(buildPdfFilename(scan), blob, 'application/pdf');
     if (scanResult?.scan_id === scan.scan_id) {
@@ -430,6 +407,13 @@ export function App() {
         <SafetyBanner languageCode={languageCode} />
 
         <main className={`main-area${showDock ? ' has-dock' : ''}`}>
+          <Suspense
+            fallback={
+              <div className="card">
+                <p className="muted">{appP('common_loading')}</p>
+              </div>
+            }
+          >
           {route === 'home' && (
             <HomePage
               languageCode={languageCode}
@@ -583,6 +567,7 @@ export function App() {
               }}
             />
           )}
+          </Suspense>
         </main>
       </div>
 
@@ -590,51 +575,16 @@ export function App() {
 
       {/* Screen 19: End session modal / bottom sheet */}
       {endSessionOpen && (
-        <ModalSheet
-          title={appP('end_session_title')}
-          onClose={() => setEndSessionOpen(false)}
+        <EndSessionModal
           languageCode={languageCode}
-        >
-          {scanResult && !pdfDownloadedForScan && (
-            <div className="alert-amber" style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
-              <HazardIcon size={20} />
-              <span>
-                {appP('end_session_not_downloaded_template').replace(
-                  '{name}',
-                  // Product names are printed label text: shown verbatim, never translated.
-                  scanResult.fields.product_name?.value || appP('end_session_this_label')
-                )}
-              </span>
-            </div>
-          )}
-          <div className="btn-stack" style={{ marginTop: '0.9rem' }}>
-            {scanResult && !pdfDownloadedForScan && (
-              <button
-                type="button"
-                className="btn btn-primary btn-wide"
-                onClick={() => void handleDownloadPdfForScan(scanResult, {})}
-              >
-                <DownloadIcon size={18} />
-                <span>{appP('end_session_download_first')}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className={`btn ${!scanResult || pdfDownloadedForScan ? 'btn-primary ' : ''}btn-wide`}
-              onClick={confirmEndSession}
-            >
-              <LogoutIcon size={18} />
-              <span>{appP('end_session')}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-wide"
-              onClick={() => setEndSessionOpen(false)}
-            >
-              {appP('end_session_stay')}
-            </button>
-          </div>
-        </ModalSheet>
+          scanResult={scanResult}
+          pdfDownloadedForScan={pdfDownloadedForScan}
+          onClose={() => setEndSessionOpen(false)}
+          onDownloadPdf={() => {
+            if (scanResult) void handleDownloadPdfForScan(scanResult, {});
+          }}
+          onConfirm={confirmEndSession}
+        />
       )}
     </div>
   );

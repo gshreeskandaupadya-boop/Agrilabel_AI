@@ -184,6 +184,42 @@ function extractWordsFromPageData(
   return { fullText, words, meanConfidence: meanConf };
 }
 
+type OcrWorker = Awaited<ReturnType<typeof createWorker>>;
+
+// One Tesseract worker per language set, reused across scans/pages.
+// Creating a worker reloads the WASM engine and language packs every
+// time, which dominated scan latency. Failed creations are evicted so
+// the next scan retries instead of reusing a rejected promise.
+const workerCache = new Map<string, Promise<OcrWorker>>();
+
+function getWorker(langArg: string): Promise<OcrWorker> {
+  const cached = workerCache.get(langArg);
+  if (cached) return cached;
+  const created = (async (): Promise<OcrWorker> => {
+    ensureCacheDir();
+    // Local language data only: no hidden CDN downloads or network hangs.
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let expired = false;
+    const initialization = new Promise<OcrWorker>((resolve, reject) => {
+      timeout = setTimeout(() => { expired = true; reject(new Error('OCR worker initialization timed out. Check the local language data.')); }, 20_000);
+      createWorker(langArg, undefined, {
+        langPath: TESSDATA_CACHE_DIR,
+        cachePath: TESSDATA_CACHE_DIR,
+        cacheMethod: 'none',
+        gzip: false,
+        errorHandler: (error) => { expired = true; reject(new Error(String(error))); },
+      }).then((createdWorker) => {
+        if (expired) void createdWorker.terminate();
+        else resolve(createdWorker);
+      }, reject);
+    });
+    try { return await initialization; } finally { clearTimeout(timeout); }
+  })();
+  created.catch(() => workerCache.delete(langArg));
+  workerCache.set(langArg, created);
+  return created;
+}
+
 async function recognizeProcessedImage(
   processedBuffer: Buffer,
   originalBuffer: Buffer,
@@ -199,29 +235,11 @@ async function recognizeProcessedImage(
   warnings: string[];
   error: string | null;
 }> {
-  ensureCacheDir();
   const warnings: string[] = [];
   const langArg = languages.join('+');
-  let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
 
   try {
-    // Local language data only: no hidden CDN downloads or network hangs.
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    let expired = false;
-    const initialization = new Promise<Awaited<ReturnType<typeof createWorker>>>((resolve, reject) => {
-      timeout = setTimeout(() => { expired = true; reject(new Error('OCR worker initialization timed out. Check the local language data.')); }, 20_000);
-      createWorker(langArg, undefined, {
-        langPath: TESSDATA_CACHE_DIR,
-        cachePath: TESSDATA_CACHE_DIR,
-        cacheMethod: 'none',
-        gzip: false,
-        errorHandler: (error) => { expired = true; reject(new Error(String(error))); },
-      }).then((created) => {
-        if (expired) void created.terminate();
-        else resolve(created);
-      }, reject);
-    });
-    try { worker = await initialization; } finally { clearTimeout(timeout); }
+    const worker = await getWorker(langArg);
     await worker.setParameters({
       tessedit_pageseg_mode: PSM.AUTO,
     });
@@ -311,14 +329,41 @@ async function recognizeProcessedImage(
       warnings,
       error: `Tesseract OCR failed: ${err instanceof Error ? err.message : String(err)}`,
     };
-  } finally {
-    if (worker) {
-      await worker.terminate().catch(() => {});
-    }
   }
 }
 
-export async function scanOcr(
+/** Terminates all cached workers (tests, process shutdown). */
+export async function shutdownOcrWorkers(): Promise<void> {
+  const pending = [...workerCache.values()];
+  workerCache.clear();
+  await Promise.allSettled(
+    pending.map(async (pendingWorker) => {
+      try {
+        (await pendingWorker).terminate();
+      } catch {
+        // Already gone
+      }
+    })
+  );
+}
+
+// Scans run one at a time so the shared worker is never used concurrently
+// (and peak memory stays within the free-tier limit).
+let ocrQueue: Promise<unknown> = Promise.resolve();
+
+export function scanOcr(
+  front: UploadedSideInput,
+  back: UploadedSideInput | null,
+  category: ProductCategory,
+  languages: readonly string[]
+): Promise<{ ocrResult: OCRScanResult; loadedPages: LoadedPageImage[] }> {
+  const run = () => scanOcrInternal(front, back, category, languages);
+  const result = ocrQueue.then(run, run);
+  ocrQueue = result.catch(() => {});
+  return result;
+}
+
+async function scanOcrInternal(
   front: UploadedSideInput,
   back: UploadedSideInput | null,
   category: ProductCategory,

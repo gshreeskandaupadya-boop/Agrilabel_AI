@@ -20,7 +20,7 @@ import {
   loadImageBuffer,
   makeThumbnailDataUrl,
 } from './server/imageQuality.js';
-import { buildScanKey, getOcrDiagnostics, scanOcr, UploadedSideInput } from './server/ocr.js';
+import { buildScanKey, getOcrDiagnostics, scanOcr, shutdownOcrWorkers, UploadedSideInput } from './server/ocr.js';
 import { reportFromOcr, syntheticDemo } from './server/pipeline.js';
 import { answerLabelQuestion } from './server/qa.js';
 import {
@@ -627,6 +627,13 @@ async function startServer() {
     }
     return res.status(500).json({ error: 'Request failed. Check the server terminal and retry.' });
   });
+
+  // Release reused OCR workers on shutdown so the process can exit cleanly.
+  const shutdownOcr = () => {
+    void shutdownOcrWorkers().finally(() => process.exit(0));
+  };
+  process.once('SIGTERM', shutdownOcr);
+  process.once('SIGINT', shutdownOcr);
 
   app.listen(PORT, HOST, () => {
     console.log(`AgriLabel AI server running on http://${HOST}:${PORT}`);

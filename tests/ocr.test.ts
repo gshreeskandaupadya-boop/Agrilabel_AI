@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import sharp from 'sharp';
 import { ProductCategory } from '../shared/types.js';
-import { getOcrDiagnostics, scanOcr } from '../server/ocr.js';
+import { getOcrDiagnostics, scanOcr, shutdownOcrWorkers } from '../server/ocr.js';
+
+test.after(async () => {
+  await shutdownOcrWorkers();
+});
 import { reportFromOcr } from '../server/pipeline.js';
 
 const category = ProductCategory.FERTILIZER;
