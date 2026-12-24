@@ -1,6 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { MAX_PDF_PAGES, MAX_IMAGE_PIXELS } from '../../shared/types';
+import { MAX_PDF_PAGES } from '../../shared/types';
+import { computeRenderScale } from './pdfRenderPlan';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -8,7 +9,9 @@ export async function renderPdfToPngFiles(pdfFile: File): Promise<File[]> {
   const arrayBuffer = await pdfFile.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
   const pdf = await loadingTask.promise;
+  const outputFiles: File[] = [];
 
+  try {
   if (pdf.numPages === 0) {
     throw new Error(`PDF '${pdfFile.name}' contains 0 pages.`);
   }
@@ -18,13 +21,12 @@ export async function renderPdfToPngFiles(pdfFile: File): Promise<File[]> {
     );
   }
 
-  const outputFiles: File[] = [];
-  const scale = 200 / 72;
-
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);
     const base = page.getViewport({scale:1});
-    const safeScale = Math.min(scale, Math.sqrt((MAX_IMAGE_PIXELS * 0.95)/(base.width*base.height)));
+    // Cap total pixels (not just DPI): huge-format pages otherwise exceed
+    // mobile canvas limits and the render hangs/fails on phones.
+    const safeScale = computeRenderScale(base.width, base.height);
     const viewport = page.getViewport({ scale: safeScale });
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(viewport.width));
@@ -45,6 +47,11 @@ export async function renderPdfToPngFiles(pdfFile: File): Promise<File[]> {
 
     const pageName = `${pdfFile.name.replace(/\.pdf$/i, '')}_page_${i}.png`;
     outputFiles.push(new File([blob], pageName, { type: 'image/png' }));
+  }
+  } finally {
+    // Release the pdf.js worker document so repeated PDF picks do not
+    // accumulate worker memory.
+    await loadingTask.destroy().catch(() => {});
   }
 
   return outputFiles;

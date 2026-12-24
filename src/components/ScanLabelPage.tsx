@@ -26,6 +26,8 @@ export interface SideUploadState {
   dimensions: string | null;
   quality: QualityReport | null;
   previewError: string | null;
+  /** True while pages render / the server preview is still pending. */
+  processing?: boolean;
   inputMode: 'upload' | 'camera';
 }
 
@@ -39,6 +41,7 @@ export function createEmptySideState(): SideUploadState {
     dimensions: null,
     quality: null,
     previewError: null,
+    processing: false,
     inputMode: 'upload',
   };
 }
@@ -62,6 +65,17 @@ interface ScanLabelPageProps {
 }
 
 const MAX_MB = MAX_UPLOAD_BYTES / (1024 * 1024);
+/** Server preview must answer within this long, else show an error. */
+const PREVIEW_TIMEOUT_MS = 30_000;
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
 
 export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
   languageCode,
@@ -183,7 +197,10 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     totalBytes: number,
     rotationDeg: number
   ) => {
-    if (!files.length) return;
+    if (!files.length) {
+      onUpdateSide(side, (prev) => ({ ...prev, processing: false }));
+      return;
+    }
     if (totalBytes > MAX_UPLOAD_BYTES) {
       onUpdateSide(side, (prev) => ({
         ...prev,
@@ -191,6 +208,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         rawName,
         previewDataUrl: null,
         quality: null,
+        processing: false,
         previewError: fill('scan_file_too_large_template', { name: rawName, mb: String(MAX_MB) }),
       }));
       return;
@@ -200,13 +218,19 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     formData.append('file', files[0]);
     formData.append('rotation_deg', String(rotationDeg));
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), PREVIEW_TIMEOUT_MS);
     try {
-      const resp = await fetch('/api/preview', { method: 'POST', body: formData });
+      const resp = await fetch('/api/preview', {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal,
+      });
       const data = await resp.json();
       if (!resp.ok) {
+        // Keep any local preview visible; only the error is new.
         onUpdateSide(side, (prev) => ({
           ...prev,
-          previewDataUrl: null,
           quality: null,
           previewError: data.error || fill('scan_cannot_preview_template', { name: rawName }),
         }));
@@ -221,10 +245,15 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         previewError: null,
       }));
     } catch {
+      // Timeout or network failure: never leave the slot stuck on an
+      // endless "Checking photo…". The local preview (if any) stays.
       onUpdateSide(side, (prev) => ({
         ...prev,
         previewError: p('scan_could_not_reach_preview'),
       }));
+    } finally {
+      window.clearTimeout(timeoutId);
+      onUpdateSide(side, (prev) => ({ ...prev, processing: false }));
     }
   };
 
@@ -240,10 +269,23 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         files: [],
         originalPdf: undefined,
         rawName: file.name,
+        processing: false,
         previewError: fill('scan_file_too_large_template', { name: file.name, mb: String(MAX_MB) }),
       }));
       return;
     }
+
+    // Show progress immediately: PDF rendering can take a few seconds,
+    // and before this the slot silently stayed empty.
+    onUpdateSide(side, (prev) => ({
+      ...prev,
+      processing: true,
+      rawName: file.name,
+      previewDataUrl: null,
+      dimensions: null,
+      quality: null,
+      previewError: null,
+    }));
 
     try {
       let processedFiles: File[] = rawFiles;
@@ -265,6 +307,19 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         previewError: null,
       }));
 
+      // Show page 1 right away from the local file while the server
+      // preview/quality check runs. Previously the slot sat on
+      // "Checking photo…" until the server replied — indefinitely on
+      // slow networks or free-tier cold starts.
+      try {
+        const localPreview = await blobToDataUrl(processedFiles[0]);
+        onUpdateSide(side, (prev) =>
+          prev.files.length ? { ...prev, previewDataUrl: localPreview } : prev
+        );
+      } catch {
+        // Server preview below is the fallback.
+      }
+
       await requestPreview(side, processedFiles, file.name, file.size, 0);
     } catch (err) {
       onUpdateSide(side, (prev) => ({
@@ -272,6 +327,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         files: [],
         previewDataUrl: null,
         quality: null,
+        processing: false,
         previewError: err instanceof Error ? err.message : p('scan_could_not_open_file'),
       }));
     }
@@ -281,7 +337,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     const state = side === 'front' ? frontSide : backSide;
     if (!state.files.length) return;
     const nextRot = (state.rotationDeg + 90) % 360;
-    onUpdateSide(side, (prev) => ({ ...prev, rotationDeg: nextRot }));
+    onUpdateSide(side, (prev) => ({ ...prev, rotationDeg: nextRot, processing: true }));
     await requestPreview(side, state.files, state.rawName, state.sizeKb * 1024, nextRot);
   };
 
@@ -388,6 +444,18 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     setIsReading(false);
     setReadingStep(0);
   };
+
+  const renderProcessingCard = (side: 'front' | 'back', state: SideUploadState) => (
+    <div className="shot-card" aria-live="polite">
+      <h3 style={{ margin: 0 }}>{side === 'front' ? p('scan_front_side') : p('scan_back_side')}</h3>
+      <div className="alert-slate" style={{ textAlign: 'center' }}>
+        {p('scan_checking_photo')}
+      </div>
+      <p className="shot-status" style={{ fontSize: '0.92rem', margin: '0.4rem 0' }}>
+        {state.rawName}
+      </p>
+    </div>
+  );
 
   // ---- Screen 09: Reading ----
   if (isReading) {
@@ -541,6 +609,8 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
             onRetake={triggerRetake}
             onRemove={handleRemove}
           />
+        ) : frontSide.processing ? (
+          renderProcessingCard('front', frontSide)
         ) : (
           <EmptySlotCard
             side="front"
@@ -559,6 +629,8 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
             onRetake={triggerRetake}
             onRemove={handleRemove}
           />
+        ) : backSide.processing ? (
+          renderProcessingCard('back', backSide)
         ) : (
           <EmptySlotCard
             side="back"
