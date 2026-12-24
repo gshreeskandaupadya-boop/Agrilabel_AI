@@ -1,4 +1,5 @@
 import React from 'react';
+import { getPhrase } from '../../shared/phrases';
 import { DisplayLanguage, ProfileSummary } from '../../shared/types';
 import {
   AskIcon,
@@ -39,30 +40,31 @@ interface AppShellChromeProps {
 
 export const DesktopRail: React.FC<AppShellChromeProps> = ({
   route,
+  languageCode,
   profile,
   onNavigate,
   onRequestEndSession,
 }) => {
   const mainItems: Array<{ id: ScreenRoute; label: string; icon: React.ReactNode }> = [
-    { id: 'home', label: 'Home', icon: <HomeIcon size={20} /> },
-    { id: 'scan', label: 'Scan', icon: <CameraIcon size={20} /> },
-    { id: 'report', label: 'Report', icon: <ReportIcon size={20} /> },
-    { id: 'ask', label: 'Ask', icon: <AskIcon size={20} /> },
-    { id: 'history', label: 'History', icon: <HistoryIcon size={20} /> },
+    { id: 'home', label: getPhrase('nav_home_short', languageCode), icon: <HomeIcon size={20} /> },
+    { id: 'scan', label: getPhrase('nav_scan_short', languageCode), icon: <CameraIcon size={20} /> },
+    { id: 'report', label: getPhrase('nav_report_short', languageCode), icon: <ReportIcon size={20} /> },
+    { id: 'ask', label: getPhrase('nav_ask_short', languageCode), icon: <AskIcon size={20} /> },
+    { id: 'history', label: getPhrase('nav_history_short', languageCode), icon: <HistoryIcon size={20} /> },
   ];
 
   const secondaryItems: Array<{ id: ScreenRoute; label: string; icon: React.ReactNode }> = [
-    { id: 'help', label: 'Help and about', icon: <HelpIcon size={20} /> },
-    { id: 'settings', label: 'Settings', icon: <SettingsIcon size={20} /> },
+    { id: 'help', label: getPhrase('nav_help_short', languageCode), icon: <HelpIcon size={20} /> },
+    { id: 'settings', label: getPhrase('nav_settings_short', languageCode), icon: <SettingsIcon size={20} /> },
   ];
 
   return (
-    <aside className="side-rail" aria-label="Main navigation">
+    <aside className="side-rail" aria-label={getPhrase('shell_main_navigation', languageCode)}>
       <div className="brand">
         <LogoMark size={26} />
         <span>
-          AgriLabel AI
-          <span className="brand-sub">Offline label reader</span>
+          {getPhrase('app_title', languageCode)}
+          <span className="brand-sub">{getPhrase('shell_offline_label_reader', languageCode)}</span>
         </span>
       </div>
 
@@ -102,13 +104,13 @@ export const DesktopRail: React.FC<AppShellChromeProps> = ({
             <UserIcon size={17} />
           </span>
           <div>
-            <strong>{profile ? profile.name : 'Guest'}</strong>
-            <small>{profile ? 'Local profile' : 'Temporary session'}</small>
+            <strong>{profile ? profile.name : getPhrase('common_guest', languageCode)}</strong>
+            <small>{profile ? getPhrase('shell_local_profile', languageCode) : getPhrase('shell_temporary_session', languageCode)}</small>
           </div>
         </div>
         <button type="button" className="btn btn-small btn-wide" onClick={onRequestEndSession}>
           <LogoutIcon size={16} />
-          <span>End session</span>
+          <span>{getPhrase('end_session', languageCode)}</span>
         </button>
       </div>
     </aside>
@@ -123,13 +125,13 @@ export const MobileTopBar: React.FC<{
   <header className="mobile-top">
     <div className="brand">
       <LogoMark size={24} />
-      <span>AgriLabel AI</span>
+      <span>{getPhrase('app_title', languageCode)}</span>
     </div>
     <button
       type="button"
       className="lang-btn"
       onClick={onCycleLanguage}
-      aria-label={`Change screen language. Current: ${LANG_LABEL[languageCode]}`}
+      aria-label={getPhrase('shell_change_language_aria', languageCode).replace('{language}', LANG_LABEL[languageCode])}
     >
       {LANG_LABEL[languageCode]}
     </button>
@@ -137,7 +139,7 @@ export const MobileTopBar: React.FC<{
       type="button"
       className="btn-icon"
       onClick={onOpenSettings}
-      aria-label="Open settings"
+      aria-label={getPhrase('shell_open_settings', languageCode)}
     >
       <SettingsIcon size={20} />
     </button>
@@ -146,18 +148,19 @@ export const MobileTopBar: React.FC<{
 
 export const MobileBottomTabs: React.FC<{
   route: ScreenRoute;
+  languageCode: DisplayLanguage;
   onNavigate: (next: ScreenRoute) => void;
-}> = ({ route, onNavigate }) => {
+}> = ({ route, languageCode, onNavigate }) => {
   const tabs: Array<{ id: ScreenRoute; label: string; icon: React.ReactNode }> = [
-    { id: 'home', label: 'Home', icon: <HomeIcon size={20} /> },
-    { id: 'scan', label: 'Scan', icon: <CameraIcon size={20} /> },
-    { id: 'report', label: 'Report', icon: <ReportIcon size={20} /> },
-    { id: 'ask', label: 'Ask', icon: <AskIcon size={20} /> },
-    { id: 'history', label: 'History', icon: <HistoryIcon size={20} /> },
+    { id: 'home', label: getPhrase('nav_home_short', languageCode), icon: <HomeIcon size={20} /> },
+    { id: 'scan', label: getPhrase('nav_scan_short', languageCode), icon: <CameraIcon size={20} /> },
+    { id: 'report', label: getPhrase('nav_report_short', languageCode), icon: <ReportIcon size={20} /> },
+    { id: 'ask', label: getPhrase('nav_ask_short', languageCode), icon: <AskIcon size={20} /> },
+    { id: 'history', label: getPhrase('nav_history_short', languageCode), icon: <HistoryIcon size={20} /> },
   ];
 
   return (
-    <nav className="mobile-tabs" aria-label="Bottom tabs">
+    <nav className="mobile-tabs" aria-label={getPhrase('shell_bottom_tabs', languageCode)}>
       {tabs.map((tab) => (
         <button
           key={tab.id}

@@ -1,4 +1,5 @@
-import { FieldStatus, LabelScanResult } from '../../shared/types.js';
+import { getPhrase } from '../../shared/phrases.js';
+import { DisplayLanguage, FieldStatus, LabelScanResult } from '../../shared/types.js';
 
 /**
  * Exact UI status labels required by AgriLabel_UI_Design/UIUX_SPEC.md.
@@ -63,17 +64,26 @@ export function isSyntheticScan(scan: LabelScanResult | null | undefined): boole
   );
 }
 
-export function sourceSideLabel(scan: LabelScanResult, imageId: string | null | undefined, page: number | null | undefined): string {
-  if (isSyntheticScan(scan)) return 'Sample data (no photo clip)';
-  if (!imageId) return 'Printed label';
+export function sourceSideLabel(
+  scan: LabelScanResult,
+  imageId: string | null | undefined,
+  page: number | null | undefined,
+  languageCode: DisplayLanguage = 'en'
+): string {
+  const front = getPhrase('scan_front_title', languageCode);
+  const back = getPhrase('scan_back_title', languageCode);
+  const pageSuffix = (n: number) =>
+    getPhrase('ask_page_suffix', languageCode).replace('{page}', String(n));
+  if (isSyntheticScan(scan)) return getPhrase('source_sample_data_no_clip', languageCode);
+  if (!imageId) return getPhrase('common_label', languageCode);
   const match = scan.source_images.find((s) => s.image_id === imageId);
   if (!match) {
-    if (imageId.includes('back')) return page ? `Back of label, page ${page}` : 'Back of label';
-    return page ? `Front of label, page ${page}` : 'Front of label';
+    if (imageId.includes('back')) return page ? `${back}${pageSuffix(page)}` : back;
+    return page ? `${front}${pageSuffix(page)}` : front;
   }
-  const sideName = match.side === 'back' ? 'Back of label' : 'Front of label';
+  const sideName = match.side === 'back' ? back : front;
   return scan.source_images.filter((s) => s.side === match.side).length > 1
-    ? `${sideName}, page ${match.page}`
+    ? `${sideName}${pageSuffix(match.page)}`
     : sideName;
 }
 

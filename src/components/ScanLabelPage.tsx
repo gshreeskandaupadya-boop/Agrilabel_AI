@@ -8,6 +8,7 @@ import {
   QualityReport,
   ScanApiResponse,
 } from '../../shared/types';
+import { getPhrase } from '../../shared/phrases';
 import { renderPdfToPngFiles } from '../utils/pdfRenderer';
 import { CameraIcon, HazardIcon, RotateIcon, TrashIcon, UploadIcon } from './Icons';
 import { ModalSheet } from './ModalSheet';
@@ -59,35 +60,22 @@ interface ScanLabelPageProps {
 
 const MAX_MB = MAX_UPLOAD_BYTES / (1024 * 1024);
 
-function hasBlockingQuality(q: QualityReport | null): { blocked: boolean; title: string; advice: string } {
+function hasBlockingQuality(
+  q: QualityReport | null,
+  p: (key: string) => string
+): { blocked: boolean; title: string; advice: string } {
   if (!q) return { blocked: false, title: '', advice: '' };
   if (q.is_blurry) {
-    return {
-      blocked: true,
-      title: 'Retake the photo',
-      advice: 'The photo is blurred, so no report was made. Hold the phone steady, move into even light and fit the whole label.',
-    };
+    return { blocked: true, title: p('scan_quality_blurry_title'), advice: p('scan_quality_blurry_advice') };
   }
   if (q.is_too_dark) {
-    return {
-      blocked: true,
-      title: 'Photo is too dark',
-      advice: 'Move into brighter daylight or turn on a room light, avoid shadows over the text, and retake the photo.',
-    };
+    return { blocked: true, title: p('scan_quality_dark_title'), advice: p('scan_quality_dark_advice') };
   }
   if (q.is_too_bright) {
-    return {
-      blocked: true,
-      title: 'Photo is too bright',
-      advice: 'Glare or harsh light hides the printed words. Tilt the bottle slightly away from direct sun and retake.',
-    };
+    return { blocked: true, title: p('scan_quality_bright_title'), advice: p('scan_quality_bright_advice') };
   }
   if (q.is_low_resolution) {
-    return {
-      blocked: true,
-      title: 'Photo is too small',
-      advice: 'Move closer so the label fills most of the frame and retake the photo.',
-    };
+    return { blocked: true, title: p('scan_quality_small_title'), advice: p('scan_quality_small_advice') };
   }
   return { blocked: false, title: '', advice: '' };
 }
@@ -109,7 +97,8 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
   onOcrFailure,
   onOpenSettings,
 }) => {
-  const [useAI, setUseAI] = useState(true);
+  // Cloud AI is opt-in only: unchecked by default on every scan.
+  const [useAI, setUseAI] = useState(false);
   const [aiConfig, setAiConfig] = useState<{ enabled: boolean; provider: string; model: string } | null>(null);
   const [isReading, setIsReading] = useState(false);
   const [readingStep, setReadingStep] = useState(0); // 0..3
@@ -117,6 +106,13 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
   const [badSide, setBadSide] = useState<'front' | 'back' | null>(null);
   const [cameraSide, setCameraSide] = useState<'front' | 'back' | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+
+  const p = (k: string) => getPhrase(k, languageCode);
+  const fill = (k: string, vars: Record<string, string>) => {
+    let out = p(k);
+    for (const [kk, vv] of Object.entries(vars)) out = out.replace(`{${kk}}`, vv);
+    return out;
+  };
 
   const frontFileRef = useRef<HTMLInputElement | null>(null);
   const backFileRef = useRef<HTMLInputElement | null>(null);
@@ -168,7 +164,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         await videoRef.current.play();
       }
     } catch {
-      setCameraError('Camera access was blocked or is unavailable. Use Choose file instead.');
+      setCameraError(p('scan_camera_error'));
     }
   };
 
@@ -209,7 +205,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         rawName,
         previewDataUrl: null,
         quality: null,
-        previewError: `'${rawName}' exceeds the ${MAX_MB} MB limit.`,
+        previewError: fill('scan_file_too_large_template', { name: rawName, mb: String(MAX_MB) }),
       }));
       return;
     }
@@ -226,7 +222,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
           ...prev,
           previewDataUrl: null,
           quality: null,
-          previewError: data.error || `Cannot preview '${rawName}'.`,
+          previewError: data.error || fill('scan_cannot_preview_template', { name: rawName }),
         }));
         return;
       }
@@ -241,7 +237,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     } catch {
       onUpdateSide(side, (prev) => ({
         ...prev,
-        previewError: 'Could not reach the local server to check photo quality.',
+        previewError: p('scan_could_not_reach_preview'),
       }));
     }
   };
@@ -258,7 +254,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         files: [],
         originalPdf: undefined,
         rawName: file.name,
-        previewError: `'${file.name}' exceeds the ${MAX_MB} MB limit.`,
+        previewError: fill('scan_file_too_large_template', { name: file.name, mb: String(MAX_MB) }),
       }));
       return;
     }
@@ -288,7 +284,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         files: [],
         previewDataUrl: null,
         quality: null,
-        previewError: err instanceof Error ? err.message : 'Could not open this file.',
+        previewError: err instanceof Error ? err.message : p('scan_could_not_open_file'),
       }));
     }
   };
@@ -315,8 +311,8 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     else backFileRef.current?.click();
   };
 
-  const frontBlock = hasBlockingQuality(frontSide.quality);
-  const backBlock = hasBlockingQuality(backSide.quality);
+  const frontBlock = hasBlockingQuality(frontSide.quality, p);
+  const backBlock = hasBlockingQuality(backSide.quality, p);
   const hasFront = frontSide.files.length > 0;
   const hasAnyRetake = Boolean(
     frontBlock.blocked ||
@@ -376,7 +372,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
       if (!resp.ok) {
         setIsReading(false);
         setBadSide('front');
-        const msg = data.error || 'Could not read the label clearly. Retake a sharp, evenly lit photo.';
+        const msg = data.error || p('scan_read_failed_fallback');
         setScanError(msg);
         onOcrFailure(msg, data.ocr_result ?? null, data.thumbnails ?? {});
         return;
@@ -394,7 +390,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         return;
       }
       setBadSide('front');
-      setScanError('Could not complete the scan. Check the local server and try again.');
+      setScanError(p('scan_could_not_complete'));
     }
   };
 
@@ -406,8 +402,8 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
   };
 
   const StepsBar = () => (
-    <ol className="steps-bar" aria-label="Scan progress">
-      {['Add photos', 'Check photos', 'Read label', 'Report'].map((label, idx) => (
+    <ol className="steps-bar" aria-label={p('scan_heading')}>
+      {[p('step_add_photos'), p('step_check_photos'), p('step_read_label'), p('step_report')].map((label, idx) => (
         <li
           key={label}
           className={idx < stepIndex ? 'done' : idx === stepIndex ? 'current' : ''}
@@ -421,20 +417,22 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
   // ---- Screen 09: Reading ----
   if (isReading) {
     const stepLabels = [
-      'Photos opened',
-      'Photo quality checked',
-      `Reading printed words${frontSide.files.length > 1 ? `, page 1 of ${frontSide.files.length}` : ''}`,
-      'Matching each item to the label',
+      p('reading_step_photos_opened'),
+      p('reading_step_quality_checked'),
+      frontSide.files.length > 1
+        ? fill('reading_step_page_template', { count: String(frontSide.files.length) })
+        : p('reading_step_reading_words'),
+      p('reading_step_matching'),
     ];
     return (
       <div>
         <StepsBar />
         <div className="reading-box">
           {frontSide.previewDataUrl && (
-            <img src={frontSide.previewDataUrl} alt="Front label being read" className="reading-thumb" />
+            <img src={frontSide.previewDataUrl} alt={p('scan_front_being_read')} className="reading-thumb" />
           )}
-          <h1>Reading the label</h1>
-          <p className="muted">This stays on your device unless optional cloud AI is turned on.</p>
+          <h1>{p('reading_heading')}</h1>
+          <p className="muted">{p('reading_sub_cloud')}</p>
 
           <ul className="prog-list" aria-live="polite">
             {stepLabels.map((lbl, idx) => (
@@ -448,7 +446,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
           </ul>
 
           <button type="button" className="btn" onClick={handleCancelReading}>
-            Cancel
+            {p('reading_cancel')}
           </button>
         </div>
       </div>
@@ -456,29 +454,29 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
   }
 
   const renderSlotPreview = (side: 'front' | 'back', state: SideUploadState) => {
-    const block = hasBlockingQuality(state.quality);
+    const block = hasBlockingQuality(state.quality, p);
     const isBad = block.blocked || Boolean(state.previewError) || badSide === side;
     const softWarnings = state.quality?.warnings?.filter(
       (w) => !block.blocked && w.trim().length > 0
     ) ?? [];
-    const sideTitle = side === 'front' ? 'Front' : 'Back';
+    const sideTitle = side === 'front' ? p('scan_front_side') : p('scan_back_side');
 
     return (
       <div className={`shot-card${isBad ? ' bad' : ''}`}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3 style={{ margin: 0 }}>{sideTitle}</h3>
-          <small>{state.files.length > 1 ? `${state.files.length} pages` : state.dimensions || ''}</small>
+          <small>{state.files.length > 1 ? fill('scan_pages_count_template', { count: String(state.files.length) }) : state.dimensions || ''}</small>
         </div>
 
         {state.previewDataUrl ? (
           <img
             src={state.previewDataUrl}
-            alt={`${sideTitle} of label preview`}
+            alt={`${sideTitle} ${p('scan_label_preview_suffix')}`}
             className="shot-img"
           />
         ) : (
           <div className="alert-slate" style={{ textAlign: 'center' }}>
-            {state.previewError || 'Checking photo...'}
+            {state.previewError || p('scan_checking_photo')}
           </div>
         )}
 
@@ -488,20 +486,20 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
             : block.blocked
             ? block.title
             : badSide === side
-            ? 'Could not read reliably.'
-            : 'Looks clear enough to read.'}
+            ? p('scan_could_not_read_reliably')
+            : p('check_clear')}
         </p>
 
         {softWarnings.length > 0 && (
           <div className="shot-warn">
-            {softWarnings.join(' ')} You can still read this label, or retake for clearer text.
+            {softWarnings.join(' ')} {p('scan_soft_warning_suffix')}
           </div>
         )}
 
         <div className="btn-row" style={{ marginTop: '0.65rem' }}>
           <button type="button" className="btn btn-small" onClick={() => void handleRotate(side)}>
             <RotateIcon size={15} />
-            <span>Rotate</span>
+            <span>{p('check_rotate')}</span>
           </button>
           <button
             type="button"
@@ -509,11 +507,11 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
             onClick={() => triggerRetake(side)}
           >
             <CameraIcon size={15} />
-            <span>Retake</span>
+            <span>{p('check_retake')}</span>
           </button>
           <button type="button" className="btn btn-small" onClick={() => handleRemove(side)}>
             <TrashIcon size={15} />
-            <span>Remove</span>
+            <span>{p('check_remove')}</span>
           </button>
         </div>
       </div>
@@ -525,8 +523,8 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     const fileRef = side === 'front' ? frontFileRef : backFileRef;
     return (
       <div className="drop-slot">
-        <h3>{needed ? 'Front of label' : 'Back of label'}</h3>
-        <small style={{ marginBottom: '0.9rem' }}>{needed ? 'Needed' : 'If it has text'}</small>
+        <h3>{needed ? p('scan_front_title') : p('scan_back_title')}</h3>
+        <small style={{ marginBottom: '0.9rem' }}>{needed ? p('scan_front_sub') : p('scan_back_sub')}</small>
         <div className="btn-stack">
           <button
             type="button"
@@ -534,7 +532,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
             onClick={() => void startCamera(side)}
           >
             <CameraIcon size={18} />
-            <span>Take photo</span>
+            <span>{p('scan_take_photo')}</span>
           </button>
           <button
             type="button"
@@ -542,12 +540,12 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
             onClick={() => fileRef.current?.click()}
           >
             <UploadIcon size={18} />
-            <span>Choose file</span>
+            <span>{p('scan_choose_file')}</span>
           </button>
         </div>
         {needed && (
           <small style={{ marginTop: '0.7rem' }}>
-            JPG, PNG, WEBP or PDF, up to {MAX_MB} MB
+            {fill('scan_formats_note_template', { mb: String(MAX_MB) })}
           </small>
         )}
       </div>
@@ -564,7 +562,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         type="file"
         accept="image/jpeg,image/png,image/webp,application/pdf"
         className="sr-only"
-        aria-label="Choose front label file"
+        aria-label={p('scan_choose_front_file')}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = '';
@@ -576,7 +574,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         type="file"
         accept="image/jpeg,image/png,image/webp,application/pdf"
         className="sr-only"
-        aria-label="Choose back label file"
+        aria-label={p('scan_choose_back_file')}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = '';
@@ -589,9 +587,13 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         <div className="alert-danger" role="alert">
           <HazardIcon size={24} />
           <div>
-            <h2>Text reader is not installed</h2>
+            <h2>{p('scan_ocr_missing_title')}</h2>
             <p>
-              English OCR data (<code>eng.traineddata</code>) was not found in <code>.tessdata-cache</code>. Add the file, then refresh availability in Settings.
+              {p('scan_ocr_missing_before')}
+              <code>eng.traineddata</code>
+              {p('scan_ocr_missing_after')}
+              <code>.tessdata-cache</code>
+              {p('scan_ocr_missing_after2')}
             </p>
             <button
               type="button"
@@ -599,7 +601,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
               style={{ marginTop: '0.6rem' }}
               onClick={onOpenSettings}
             >
-              Open Settings
+              {p('scan_open_settings')}
             </button>
           </div>
         </div>
@@ -614,7 +616,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
                 ? frontBlock.title
                 : backBlock.blocked
                 ? backBlock.title
-                : 'Could not read this label'}
+                : p('scan_could_not_read_label')}
             </h2>
             <p>
               {frontBlock.blocked
@@ -630,27 +632,27 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
               onClick={() => triggerRetake(backBlock.blocked ? 'back' : 'front')}
             >
               <CameraIcon size={16} />
-              <span>Retake {backBlock.blocked ? 'back' : 'front'} photo</span>
+              <span>{fill('scan_retake_photo_template', { side: backBlock.blocked ? p('scan_side_back_lower') : p('scan_side_front_lower') })}</span>
             </button>
           </div>
         </div>
       )}
 
-      <h1>{hasFront ? 'Check your photos' : 'Add label photos'}</h1>
+      <h1>{hasFront ? p('check_heading') : p('scan_add_heading')}</h1>
 
       {!hasFront && (
         <>
           <span className="field-label" style={{ marginTop: '0.5rem' }}>
-            What is this product?
+            {p('scan_product_type')}
           </span>
-          <div className="seg seg-two" role="group" aria-label="Product category">
+          <div className="seg seg-two" role="group" aria-label={p('scan_product_type')}>
             <button
               type="button"
               className={category === ProductCategory.PESTICIDE ? 'active' : ''}
               aria-pressed={category === ProductCategory.PESTICIDE}
               onClick={() => onChangeCategory(ProductCategory.PESTICIDE)}
             >
-              Pesticide
+              {p('common_pesticide')}
             </button>
             <button
               type="button"
@@ -658,19 +660,19 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
               aria-pressed={category === ProductCategory.FERTILIZER}
               onClick={() => onChangeCategory(ProductCategory.FERTILIZER)}
             >
-              Fertilizer
+              {p('common_fertilizer')}
             </button>
           </div>
 
           <label className="field-label" htmlFor="crop-hint-input" style={{ marginTop: 0 }}>
-            Crop name (optional)
+            {p('scan_crop_label')}
           </label>
           <input
             id="crop-hint-input"
             type="text"
             className="text-input"
             style={{ maxWidth: '420px', marginBottom: '1.2rem' }}
-            placeholder="e.g. Cotton. Only picks the printed row for that crop."
+            placeholder={p('scan_crop_placeholder')}
             value={cropHint}
             onChange={(e) => onChangeCropHint(e.target.value)}
           />
@@ -692,7 +694,9 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
                 onChange={(e) => setUseAI(e.target.checked)}
               />
               <span>
-                Use {aiConfig.provider === 'gemini' ? 'Gemini' : 'OpenAI'} Vision assist (sends photos to cloud AI)
+                {fill('scan_use_ai_label_template', {
+                  provider: aiConfig.provider === 'gemini' ? 'Gemini' : 'OpenAI',
+                })}
               </span>
             </label>
           )}
@@ -702,7 +706,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
               className="btn btn-primary"
               onClick={() => void handleReadLabel()}
             >
-              Read this label
+              {p('check_read_btn')}
             </button>
             <button
               type="button"
@@ -712,7 +716,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
                 handleRemove('back');
               }}
             >
-              Start over
+              {p('check_start_again')}
             </button>
           </div>
         </div>
@@ -720,16 +724,17 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
 
       {!hasFront && (
         <ul className="tips-list">
-          <li>Lay the bottle or bag flat in bright, even daylight without shadows.</li>
-          <li>Fit the full printed panel inside the frame and keep your hand steady.</li>
-          <li>If the label has two sides or pages, add the back slot too so conflicts are caught.</li>
+          <li>{p('scan_tip_flat')}</li>
+          <li>{p('scan_tip_fit')}</li>
+          <li>{p('scan_tip_back')}</li>
         </ul>
       )}
 
       {cameraSide && (
         <ModalSheet
-          title={`Take ${cameraSide} photo`}
+          title={fill('scan_take_photo_title_template', { side: cameraSide === 'front' ? p('scan_side_front_lower') : p('scan_side_back_lower') })}
           onClose={stopCamera}
+          languageCode={languageCode}
         >
           {cameraError ? (
             <div className="alert-danger">
@@ -753,11 +758,11 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
             {!cameraError && (
               <button type="button" className="btn btn-primary" onClick={() => void captureFromCamera()}>
                 <CameraIcon size={18} />
-                <span>Capture photo</span>
+                <span>{p('scan_capture_photo')}</span>
               </button>
             )}
             <button type="button" className="btn" onClick={stopCamera}>
-              Cancel
+              {p('reading_cancel')}
             </button>
           </div>
         </ModalSheet>

@@ -57,6 +57,11 @@ export async function createAdminUser(username: string, password: string): Promi
   return { _id: result.insertedId, ...doc };
 }
 
+export async function hasAnyAdmin(): Promise<boolean> {
+  const db = await getDb();
+  return (await db.collection('admins').countDocuments({})) > 0;
+}
+
 export async function authenticateAdmin(username: string, password: string): Promise<{ token: string; admin: { username: string; role: string } } | null> {
   const db = await getDb();
   const col = db.collection('admins');

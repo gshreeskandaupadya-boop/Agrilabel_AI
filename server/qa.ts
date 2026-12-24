@@ -39,7 +39,9 @@ const QA_FIELD_KEYWORDS: Record<string, readonly string[]> = {
   disposal_instruction: ['disposal', 'dispose'],
   product_name: ['product name', 'brand', 'name of product', 'उत्पाद का नाम', 'ಉತ್ಪನ್ನದ ಹೆಸರು'],
   application_method: ["how to use", "directions for use", "how to apply", "application method", "instructions for use"],
-  composition: ["composition","nutrient content","what nutrients","nitrogen","potassium"],
+  // Hi/Kn entries include the exact quick-question chip prompts from
+  // shared/phrases.json (ask_prompt_*) so translated chips still route.
+  composition: ["composition","nutrient content","what nutrients","nitrogen","potassium","संघटन","पोषक तत्व","ಸಂಯೋಜನೆ","ಪೋಷಕಾಂಶ"],
   active_ingredient: [
     'active ingredient',
     'ingredient',
@@ -73,7 +75,11 @@ const QA_FIELD_KEYWORDS: Record<string, readonly string[]> = {
     'goggles',
     'wear',
     'सुरक्षा उपकरण',
+    'पहनना',
+    'पहनें',
     'ರಕ್ಷಣಾ ಸಾಧನ',
+    'ಧರಿಸಬೇಕು',
+    'ಧರಿಸು',
   ],
   first_aid: [
     'first aid',
@@ -85,7 +91,7 @@ const QA_FIELD_KEYWORDS: Record<string, readonly string[]> = {
     'ಪ್ರಥಮ ಚಿಕಿತ್ಸೆ',
   ],
   npk_grade: ['npk', 'grade', 'nutrient', 'एनपीके', 'ಎನ್‌ಪಿಕೆ'],
-  storage_instruction: ['storage', 'store', 'keep', 'भंडारण', 'ಸಂಗ್ರಹಣೆ'],
+  storage_instruction: ['storage', 'store', 'keep', 'भंडारण', 'कैसे रखना', 'ಸಂಗ್ರಹಣೆ', 'ಸಂಗ್ರಹಿಸ'],
   expiry_date: ['expiry', 'expire', 'exp', 'best before', 'समाप्ति', 'ಅವಧಿ ಮುಗಿಯುವ'],
 };
 
