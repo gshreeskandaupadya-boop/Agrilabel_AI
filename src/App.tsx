@@ -38,6 +38,7 @@ import { SettingsPage, TextScale } from './components/SettingsPage';
 import { EvidenceClipResult } from './utils/evidenceClips';
 import { exportPdfBlob, triggerDownload } from './utils/exportReports';
 import { buildPdfFilename } from './utils/resultPresentation';
+import { clearSession } from './utils/authFetch';
 import { TtsDiagnostics, getTtsDiagnostics, stopOfflineSpeech } from './utils/tts';
 
 type GateView = 'welcome' | 'login' | 'create' | 'app' | 'closed';
@@ -334,6 +335,7 @@ export function App() {
     setWasGuestClosed(!activeProfile);
     setEndSessionOpen(false);
     clearSessionData();
+    clearSession();
     setActiveProfile(null);
     setHistoryEntries([]);
     setGate('closed');
@@ -362,7 +364,10 @@ export function App() {
         profiles={profiles}
         loading={profilesLoading}
         onSignedIn={(profile) => enterApp(profile)}
-        onGuest={() => enterApp(null)}
+        onGuest={() => {
+          clearSession();
+          enterApp(null);
+        }}
         onGoCreate={() => setGate('create')}
         onRefreshProfiles={loadProfiles}
       />
@@ -562,6 +567,7 @@ export function App() {
               onOpenHelp={() => setRoute('help')}
               onRequestEndSession={() => setEndSessionOpen(true)}
               onProfileDeleted={() => {
+                clearSession();
                 clearSessionData();
                 setActiveProfile(null);
                 setHistoryEntries([]);
