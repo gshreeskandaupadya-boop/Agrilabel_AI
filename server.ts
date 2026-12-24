@@ -50,9 +50,10 @@ import {
   authenticateAdmin,
   requireAuth,
   optionalAuth,
+  signToken,
 } from './server/auth.js';
+import { randomUUID } from 'node:crypto';
 import {
-  uploadPhoto,
   listPhotosForScan,
   downloadPhoto,
   deletePhotosForScan,
@@ -81,15 +82,23 @@ function corsOrigin(): string | boolean {
   return CLIENT_ORIGIN;
 }
 
-async function resolveProfileScope(req: express.Request): Promise<{ mode: 'guest' | 'profile' | 'legacy'; profileId?: string }> {
-  const raw = String(req.headers['x-profile-id'] ?? req.query.profile_id ?? req.body?.profile_id ?? '').trim();
-  if (!raw) return { mode: 'legacy' };
-  if (raw === 'guest') return { mode: 'guest' };
-  if (isValidProfileId(raw)) {
-    const profile = await getPublicProfile(raw);
-    if (profile) return { mode: 'profile', profileId: raw };
+// The caller's identity comes only from the signed token, never from a header or body field.
+async function resolveProfileScope(req: express.Request): Promise<{ mode: 'guest' | 'profile'; profileId?: string }> {
+  const user = req.authUser;
+  if (user?.role === 'profile' && isValidProfileId(user.sub) && (await getPublicProfile(user.sub))) {
+    return { mode: 'profile', profileId: user.sub };
   }
   return { mode: 'guest' };
+}
+
+function ownProfile(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  if (req.authUser?.role === 'profile' && req.authUser.sub === req.params.profileId) return next();
+  res.status(403).json({ error: 'Sign in to this profile first.' });
+}
+
+function adminOnly(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  if (req.authUser?.role === 'admin') return next();
+  res.status(403).json({ error: 'Admin only.' });
 }
 
 async function startServer() {
@@ -109,7 +118,7 @@ async function startServer() {
     origin: corsOrigin(),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-profile-id'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
   }));
 
   app.use(express.json({ limit: '10mb' }));
@@ -123,6 +132,10 @@ async function startServer() {
   });
 
   // ---- Auth routes (no auth required) ----
+  app.post('/api/session/guest', (_req, res) => {
+    res.json({ token: signToken({ sub: 'guest-' + randomUUID(), role: 'guest' }) });
+  });
+
   app.post('/api/auth/login', async (req, res) => {
     const { username, password } = req.body || {};
     if (!username || !password) {
@@ -150,7 +163,10 @@ async function startServer() {
     if (!result.ok) {
       return res.status(400).json({ error: result.error });
     }
-    return res.status(201).json({ profile: result.profile });
+    return res.status(201).json({
+      profile: result.profile,
+      token: signToken({ sub: result.profile.profile_id, role: 'profile' }),
+    });
   });
 
   app.post('/api/profiles/login', async (req, res) => {
@@ -172,10 +188,13 @@ async function startServer() {
         locked_seconds: result.locked_seconds,
       });
     }
-    return res.json({ profile: result.profile });
+    return res.json({
+      profile: result.profile,
+      token: signToken({ sub: result.profile.profile_id, role: 'profile' }),
+    });
   });
 
-  app.patch('/api/profiles/:profileId/pin', async (req, res) => {
+  app.patch('/api/profiles/:profileId/pin', requireAuth, ownProfile, async (req, res) => {
     const profileId = String(req.params.profileId);
     const result = await updateProfilePin(profileId, req.body?.current_pin, req.body?.new_pin);
     if (!result.ok) {
@@ -197,7 +216,7 @@ async function startServer() {
     return res.json({ profile: result.profile });
   });
 
-  app.patch('/api/profiles/:profileId/language', async (req, res) => {
+  app.patch('/api/profiles/:profileId/language', requireAuth, ownProfile, async (req, res) => {
     const profileId = String(req.params.profileId);
     const updated = await updateProfileLanguage(profileId, req.body?.language);
     if (!updated) {
@@ -206,9 +225,10 @@ async function startServer() {
     return res.json({ profile: updated });
   });
 
-  app.delete('/api/profiles/:profileId', async (req, res) => {
+  app.delete('/api/profiles/:profileId', requireAuth, ownProfile, async (req, res) => {
     const id = String(req.params.profileId);
     const deleted = await deleteProfile(id);
+    await deleteAllHistory(id);
     await clearHistoryCacheForProfile(id);
     if (!deleted) {
       return res.status(404).json({ error: 'Profile not found.' });
@@ -336,7 +356,8 @@ async function startServer() {
 
         const diag = getOcrDiagnostics(['eng', 'hin', 'kan']);
         const useAI = String(req.body.use_ai ?? "true") !== "false";
-        const cacheKey = buildScanKey(
+        const scope = await resolveProfileScope(req);
+        const cacheKey = (scope.profileId ?? req.authUser!.sub) + buildScanKey(
           frontInput,
           backInput,
           category,
@@ -345,7 +366,6 @@ async function startServer() {
           diag.version
         ) + JSON.stringify({ useAI, ...aiStatus() });
 
-        const scope = await resolveProfileScope(req);
         const cached = ocrSessionCache.get(cacheKey);
         if (cached) {
           const updatedScan: LabelScanResult = { ...cached.scan_result, language };
@@ -361,20 +381,6 @@ async function startServer() {
           category,
           ocrLangs
         );
-
-        // Store photos in GridFS
-        const photoIds: string[] = [];
-        for (const page of loadedPages) {
-          const stored = await uploadPhoto({
-            buffer: page.buffer,
-            filename: page.image_id,
-            contentType: 'image/jpeg',
-            scanId: ocrResult.scan_id,
-            side: page.side as 'front' | 'back',
-            page: page.page,
-          });
-          photoIds.push(stored.fileId);
-        }
 
         const thumbnails: Record<string, { dataUrl: string; width: number; height: number }> = {};
         for (const page of loadedPages) {
@@ -401,7 +407,7 @@ async function startServer() {
             if (ocrSessionCache.size >= 30) ocrSessionCache.delete(ocrSessionCache.keys().next().value!);
             ocrSessionCache.set(cacheKey, responsePayload);
           }
-          return res.json({ ...responsePayload, photoIds });
+          return res.json(responsePayload);
         } catch (reportErr) {
           return res.status(422).json({
             error:
@@ -515,7 +521,7 @@ async function startServer() {
   });
 
   // ---- Photo routes (require auth) ----
-  app.get('/api/photos/:fileId', requireAuth, async (req, res) => {
+  app.get('/api/photos/:fileId', requireAuth, adminOnly, async (req, res) => {
     const fileId = String(req.params.fileId);
     const photo = await downloadPhoto(fileId);
     if (!photo) {
@@ -526,14 +532,14 @@ async function startServer() {
     return res.send(photo.buffer);
   });
 
-  app.get('/api/scans/:scanId/photos', requireAuth, async (req, res) => {
+  app.get('/api/scans/:scanId/photos', requireAuth, adminOnly, async (req, res) => {
     const scanId = String(req.params.scanId);
     const photos = await listPhotosForScan(scanId);
     return res.json({ photos });
   });
 
   // ---- Offline sync routes (require auth) ----
-  app.post('/api/sync/push', requireAuth, async (req, res) => {
+  app.post('/api/sync/push', requireAuth, adminOnly, async (req, res) => {
     const { profile_id, scans } = req.body || {};
     if (!profile_id || !Array.isArray(scans)) {
       return res.status(400).json({ error: 'profile_id and scans[] are required.' });
@@ -542,7 +548,7 @@ async function startServer() {
     return res.json(result);
   });
 
-  app.get('/api/sync/pull', requireAuth, async (req, res) => {
+  app.get('/api/sync/pull', requireAuth, adminOnly, async (req, res) => {
     const profileId = String(req.query.profile_id ?? '');
     if (!profileId) {
       return res.status(400).json({ error: 'profile_id query parameter is required.' });

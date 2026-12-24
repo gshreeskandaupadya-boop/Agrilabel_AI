@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: agrilabel-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: MONGOMS_DISABLE_POSTINSTALL, value: "1" }
+      - { key: AI_PROVIDER, value: none }
+      - { key: MONGODB_URI, sync: false }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: CLIENT_ORIGIN, sync: false }

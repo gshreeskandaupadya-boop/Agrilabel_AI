@@ -37,10 +37,9 @@ async function scansCol() {
   const db = await getDb();
   const col = db.collection('scans');
   // Ensure indexes
-  await col.createIndex({ scan_id: 1 }, { unique: true });
+  await col.createIndex({ scan_id: 1, profile_id: 1 }, { unique: true });
   await col.createIndex({ profile_id: 1 });
   await col.createIndex({ 'entry.scan_date': -1 });
-  await col.createIndex({ 'entry.product_name': 'text' });
   return col;
 }
 
@@ -122,7 +121,7 @@ export async function insertScanSummary(
 
   // Upsert: replace existing or insert new
   await col.updateOne(
-    { scan_id: scan.scan_id },
+    { scan_id: scan.scan_id, profile_id: record.profile_id },
     { $set: record as any },
     { upsert: true }
   );

@@ -4,10 +4,12 @@
 
 | Component | Host | Notes |
 |-----------|------|-------|
-| React frontend (Vite SPA) | **Vercel** | Static build, SPA rewrites |
-| Express API server | **Render (free)** | `server.ts`, listens on `process.env.PORT` |
-| Database | **MongoDB Atlas** | Free-tier M0 cluster |
-| Photo storage | **MongoDB GridFS** | `photos` bucket — no disk writes |
+| React frontend (Vite SPA) | **Vercel** | Static build (`dist`). `vercel.json` rewrites `/api/*` to the Render service, then falls back to `/index.html` for SPA routes. |
+| Express API server | **Render (free)** | Blueprint in `render.yaml` (`agrilabel-api`, Node 22). Listens on `process.env.PORT`; health check `GET /api/health`. |
+| Database | **MongoDB Atlas** | Free-tier M0 cluster. Collections used: `profiles`, `scans` (scan history, unique index on `{scan_id, profile_id}`). |
+| Label photos | **Not stored** | Scans are processed in memory (with thumbnails returned in the scan response only). The scan path no longer writes photos to GridFS, and profile history never saves photo thumbnails. |
+
+The Python/Streamlit code (`app.py`, `agrilabel/`) is not part of this deployment.
 
 ---
 
@@ -15,142 +17,132 @@
 
 ### Render (server)
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `MONGODB_URI` | ✅ | Atlas connection string |
-| `JWT_SECRET` | ✅ | Random string for JWT signing |
-| `JWT_EXPIRES` | | Token lifetime (default `24h`) |
-| `CLIENT_ORIGIN` | | Vercel URL for CORS (e.g. `https://agrilabel.vercel.app`) |
-| `ADMIN_USERNAME` | ✅ (one-time) | Username for `npm run create-admin` |
-| `ADMIN_PASSWORD` | ✅ (one-time) | Password (min 8 chars) |
-| `AI_PROVIDER` | | `gemini` / `openai` / `none` |
-| `GEMINI_API_KEY` | | Free-tier Gemini key |
-| `GEMINI_MODEL` | | Default: `gemini-3.1-flash-lite` |
-| `OPENAI_API_KEY` | | OpenAI key |
-| `OPENAI_MODEL` | | Default: `gpt-6.1-terra` |
-| `PORT` | auto | Render sets this automatically |
+Defined in `render.yaml`. Variables marked `sync: false` must be entered in the Render dashboard (they are never committed). Do not paste secret values into git, issues, or chat.
+
+| Variable | Required | How it is set |
+|----------|----------|---------------|
+| `MONGODB_URI` | Yes | `sync: false` in `render.yaml` — enter the Atlas connection string in the Render dashboard. |
+| `JWT_SECRET` | Yes | `generateValue: true` in `render.yaml` — Render generates it on first blueprint deploy. |
+| `CLIENT_ORIGIN` | Yes (production) | `sync: false` — enter your Vercel origin, e.g. `https://agrilabel.vercel.app` (no trailing path). Used for CORS. |
+| `NODE_VERSION` | Blueprint | `22` in `render.yaml`. |
+| `MONGOMS_DISABLE_POSTINSTALL` | Blueprint | `1` in `render.yaml`. |
+| `AI_PROVIDER` | Blueprint default `none` | Offline/local OCR mode by default. Change only if you also set the provider key below. |
+| `JWT_EXPIRES` | No | Optional; code default `24h`. |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | Only if `AI_PROVIDER=gemini` | Model code default: `gemini-3.1-flash-lite`. |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` | Only if `AI_PROVIDER=openai` | Model code default: `gpt-6.1-terra`. |
+| `PORT` | Auto | Render sets this automatically. |
 
 ### Vercel (frontend)
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `VITE_API_MODE` | | Set `http` to hide demo buttons and use live API |
-| `VITE_API_URL` | | Render API URL (used for dev proxy only) |
+| `VITE_API_MODE` | Recommended | Set to `http` so the app uses the live API and demo/sample controls are hidden. |
+| — (no API URL variable) | — | In production the browser calls relative `/api/...` URLs and `vercel.json` rewrites them to the Render service. `VITE_API_URL` is only used by the local Vite dev proxy (`vite.config.ts`); do not rely on it on Vercel. |
+
+---
+
+## MongoDB Atlas Setup
+
+1. Create a free **M0** cluster.
+2. Create a database user and, under **Network Access**, allow Render's outbound traffic (on free tier, typically allow access from `0.0.0.0/0`).
+3. Copy the connection string. Enter it only in Render as `MONGODB_URI` (and in a local `.env` for local runs — `.env` is git-ignored; never commit it).
+4. No collections or indexes need to be created by hand: the server creates what it needs on first use. Scans now use a compound unique index on `{ scan_id: 1, profile_id: 1 }`. If you point this at a pre-existing database that already has the old unique index on `{ scan_id: 1 }` alone, drop that old index in Atlas first, or inserts for another profile with the same `scan_id` will be rejected.
 
 ---
 
 ## Render Setup
 
-### Build Command
-```
-npm install && npm run build
-```
+`render.yaml` already contains the settings; on Render choose **New → Web Service → connect this repo** (or apply the blueprint) and confirm:
 
-### Start Command
-```
-npm start
-```
+- **Name:** `agrilabel-api`
+- **Runtime / plan:** Node, free
+- **Build Command:** `npm ci --include=dev && npm run build`
+- **Start Command:** `npm start`
+- **Health Check Path:** `/api/health`
+- **Root Directory:** `/` (repo root)
 
-### Step-by-step
+Then enter the `sync: false` variables (`MONGODB_URI`, `CLIENT_ORIGIN`) in the dashboard; `JWT_SECRET` is generated by Render. Deploy and note the service URL, e.g. `https://agrilabel-api.onrender.com`. Check `GET /api/health` returns `{ "status": "ok", ... }`.
 
-1. Push this repo to GitHub.
-2. On Render, create a **Web Service** → connect your GitHub repo.
-3. Set **Root Directory** to `/` (the repo root).
-4. Set **Build Command** to: `npm install && npm run build`
-5. Set **Start Command** to: `npm start`
-6. Add all required environment variables from the table above.
-7. Deploy. Note the URL (e.g. `https://agrilabel-api.onrender.com`).
-8. **Create the admin** — in the Render shell, run:
-   ```
-   npm run create-admin
-   ```
-   Or run it locally with your `.env` pointing at Atlas:
-   ```
-   ADMIN_USERNAME=admin ADMIN_PASSWORD=secure-password MONGODB_URI="..." JWT_SECRET="..." npm run create-admin
-   ```
+### No admin account is needed
+
+Normal guest and profile use does **not** require creating an admin. Profiles are created in the app (`POST /api/profiles`) and signed in with a PIN (`POST /api/profiles/login`); guests get a session via `POST /api/session/guest`.
+
+An admin token is only needed for the legacy admin-only endpoints (`GET /api/photos/:fileId`, `GET /api/scans/:scanId/photos`, `POST /api/sync/push`, `GET /api/sync/pull`). If you ever need one, run `npm run create-admin` with `ADMIN_USERNAME` / `ADMIN_PASSWORD` (min 8 chars) set in the Render shell or a local `.env` — this is optional, not a deployment step.
 
 ---
 
 ## Vercel Setup
 
-1. Import the repo in Vercel.
-2. Framework preset: **Vite**.
-3. Build command: `npm run build`
-4. Output directory: `dist`
-5. Add environment variables (`VITE_API_MODE=http`).
-6. After deploy, copy the Vercel URL and set it as `CLIENT_ORIGIN` in Render.
+1. Import this repo in Vercel (framework preset **Vite**).
+2. Build command: `npm run build`; output directory: `dist` (both already in `vercel.json`).
+3. Set `VITE_API_MODE=http`.
+4. In `vercel.json`, replace the placeholder in the `/api/:path*` rewrite with your real Render URL:
+   `https://YOUR-SERVICE.onrender.com` → e.g. `https://agrilabel-api.onrender.com`
+   Commit that change, then deploy/redeploy on Vercel so the rewrite takes effect.
+5. Copy the Vercel URL and set it as `CLIENT_ORIGIN` in Render (exact origin, e.g. `https://agrilabel.vercel.app`), then redeploy/restart the Render service if prompted.
 
 ---
 
 ## API Endpoints
 
+Identity comes only from the signed Bearer token (`Authorization: Bearer <token>`, in-memory on the client — see `src/utils/authFetch.ts`). A profile id sent via header/query/body is ignored.
+
 ### Public (no auth)
+
 | Method | Route | Purpose |
 |--------|-------|---------|
 | GET | `/api/health` | Health check |
-| POST | `/api/auth/login` | Admin login → returns JWT |
-| GET | `/api/profiles` | List local profiles |
-| POST | `/api/profiles` | Create profile |
-| POST | `/api/profiles/login` | Profile PIN login |
+| POST | `/api/session/guest` | Guest session → `{ token }` (role `guest`) |
+| POST | `/api/auth/login` | Admin login → returns JWT (only if an admin was created) |
+| GET | `/api/profiles` | List profiles |
+| POST | `/api/profiles` | Create profile → `{ profile, token }` (role `profile`) |
+| POST | `/api/profiles/login` | Profile PIN login → `{ profile, token }` |
 
-### Protected (Bearer token required)
+### Bearer token required
+
 | Method | Route | Purpose |
 |--------|-------|---------|
-| PATCH | `/api/profiles/:id/pin` | Change PIN |
-| PATCH | `/api/profiles/:id/language` | Change language |
-| DELETE | `/api/profiles/:id` | Delete profile |
+| PATCH | `/api/profiles/:profileId/pin` | Change PIN — **own profile only** (`ownProfile`) |
+| PATCH | `/api/profiles/:profileId/language` | Change language — **own profile only** |
+| DELETE | `/api/profiles/:profileId` | Delete profile — **own profile only**; also deletes that profile's history |
 | POST | `/api/ai/test` | Test AI connectivity |
 | GET | `/api/diagnostics` | OCR diagnostics |
 | POST | `/api/diagnostics/refresh` | Refresh diagnostics |
 | POST | `/api/preview` | Preview image quality |
 | POST | `/api/demo` | Generate synthetic demo scan |
-| POST | `/api/scan` | Full label scan with OCR |
+| POST | `/api/scan` | Full label scan with OCR; result cached/scoped per signed-in subject; guests' scans are not saved to history |
 | POST | `/api/qa` | Ask a question about a scan |
-| GET | `/api/history` | Search scan history |
-| POST | `/api/history` | Save a scan to history |
-| GET | `/api/history/:scanId` | Load full scan report |
+| GET | `/api/history` | Search scan history (own profile only; guests get `[]`) |
+| POST | `/api/history` | Save a scan to history (guests: 403) |
+| GET | `/api/history/:scanId` | Load full scan report (own profile only) |
 | DELETE | `/api/history/:scanId/qa` | Clear Q&A for a scan |
-| DELETE | `/api/history/:scanId` | Delete a scan |
-| DELETE | `/api/history` | Clear all history |
-| GET | `/api/photos/:fileId` | Download a photo from GridFS |
-| GET | `/api/scans/:scanId/photos` | List photos for a scan |
+| DELETE | `/api/history/:scanId` | Delete a scan (own profile only) |
+| DELETE | `/api/history` | Clear all history (own profile only) |
+
+### Admin token required (`adminOnly`)
+
+| Method | Route | Purpose |
+|--------|-------|---------|
+| GET | `/api/photos/:fileId` | Download a stored photo (legacy) |
+| GET | `/api/scans/:scanId/photos` | List photos for a scan (legacy) |
 | POST | `/api/sync/push` | Push offline scans to server |
 | GET | `/api/sync/pull` | Pull scans since a date |
-
----
-
-## Offline Sync Flow
-
-1. Client stores scans locally (IndexedDB / localStorage).
-2. When online, client calls `POST /api/sync/push` with:
-   ```json
-   {
-     "profile_id": "uuid",
-     "scans": [{ "scan": { ... }, "thumbnails": { ... } }]
-   }
-   ```
-3. Server returns `{ inserted: N, updated: M }`.
-4. To get new scans: `GET /api/sync/pull?profile_id=uuid&since=ISO_DATE`.
 
 ---
 
 ## Local Development
 
 ```bash
-# 1. Copy .env.example → .env, fill in values
+# 1. Copy .env.example → .env, fill in MONGODB_URI / JWT_SECRET (never commit .env)
 # 2. Install deps
-npm install
-
-# 3. Create admin (requires MongoDB running locally or Atlas URI)
-npm run create-admin
-
-# 4. Start dev server (Express + Vite)
+npm ci
+# 3. (Optional, admin only) npm run create-admin
+# 4. Start dev server (Express + Vite middleware, port 3000)
 npm run dev
 ```
 
-The dev server runs Express on port 3000 with Vite middleware for HMR.
-
-For frontend-only development:
 ```bash
-VITE_API_MODE=http npx vite
+npm run lint   # tsc --noEmit
+npm run build  # vite build → dist/
+npm test       # note: two ui_rebuild tests expect the old file storage and fail without MONGODB_URI
 ```
