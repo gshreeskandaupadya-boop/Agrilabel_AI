@@ -37,7 +37,7 @@ import {
 } from './components/ScanLabelPage';
 import { SettingsPage, TextScale } from './components/SettingsPage';
 import { EvidenceClipResult } from './utils/evidenceClips';
-import { exportPdfBlob, triggerDownload } from './utils/exportReports';
+import { exportReportPdfBlob, triggerDownload } from './utils/exportReports';
 import { buildPdfFilename } from './utils/resultPresentation';
 import { clearSession } from './utils/authFetch';
 import { readSession, writeSession } from './utils/sessionState';
@@ -104,8 +104,6 @@ export function App() {
   const isAdminUser = admin?.role === 'admin';
   const appP = (k: string) => getPhrase(k, languageCode);
 
-  const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
-  const [profilesLoading, setProfilesLoading] = useState(true);
   const [activeProfile, setActiveProfile] = useState<ProfileSummary | null>(saved.activeProfile ?? null); // null = guest
   const [wasGuestClosed, setWasGuestClosed] = useState(false);
 
@@ -155,19 +153,6 @@ export function App() {
     writeStored(RATE_KEY, String(readAloudRate));
   }, [readAloudRate]);
 
-  const loadProfiles = useCallback(async () => {
-    setProfilesLoading(true);
-    try {
-      const resp = await fetch('/api/profiles');
-      if (resp.ok) {
-        const data = (await resp.json()) as { profiles: ProfileSummary[] };
-        setProfiles(data.profiles ?? []);
-      }
-    } finally {
-      setProfilesLoading(false);
-    }
-  }, []);
-
   const loadDiagnostics = useCallback(async (refresh = false) => {
     try {
       const resp = await fetch(refresh ? '/api/diagnostics/refresh' : '/api/diagnostics', {
@@ -206,7 +191,6 @@ export function App() {
   );
 
   useEffect(() => {
-    void loadProfiles();
     void loadDiagnostics(false);
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const updateVoices = () => setTtsDiag(getTtsDiagnostics());
@@ -221,7 +205,7 @@ export function App() {
         retries.forEach((id) => window.clearTimeout(id));
       };
     }
-  }, [loadProfiles, loadDiagnostics]);
+  }, [loadDiagnostics]);
 
   // After a refresh, reload the signed-in profile's history.
   useEffect(() => {
@@ -316,8 +300,8 @@ export function App() {
     setRoute('report');
   };
 
-  const handleDownloadPdfForScan = (scan: LabelScanResult, clips: Record<string, EvidenceClipResult>) => {
-    const blob = exportPdfBlob(scan, clips);
+  const handleDownloadPdfForScan = async (scan: LabelScanResult, clips: Record<string, EvidenceClipResult>) => {
+    const blob = await exportReportPdfBlob({ ...scan, language: languageCode }, clips);
     triggerDownload(buildPdfFilename(scan), blob, 'application/pdf');
     if (scanResult?.scan_id === scan.scan_id) {
       setPdfDownloadedForScan(true);
@@ -331,7 +315,7 @@ export function App() {
     });
     if (!resp.ok) return;
     const data = (await resp.json()) as { scan: LabelScanResult };
-    handleDownloadPdfForScan(data.scan, {});
+    await handleDownloadPdfForScan({ ...data.scan, language: languageCode }, {});
   };
 
   const handleDeleteHistory = async (scanId: string) => {
@@ -344,7 +328,6 @@ export function App() {
       clearSessionData();
     }
     await loadHistory(activeProfile);
-    await loadProfiles();
   };
 
   const handleClearAllHistory = async () => {
@@ -355,7 +338,6 @@ export function App() {
     });
     if (resp.ok) clearSessionData();
     await loadHistory(activeProfile);
-    await loadProfiles();
   };
 
   const confirmEndSession = () => {
@@ -367,7 +349,6 @@ export function App() {
     setActiveProfile(null);
     setHistoryEntries([]);
     setGate('closed');
-    void loadProfiles();
   };
 
   // ---- Gate views: 01, 02, 03, 04, 20 ----
@@ -379,7 +360,6 @@ export function App() {
         onContinue={() => {
           writeStored(WELCOMED_KEY, '1');
           setGate('login');
-          void loadProfiles();
         }}
       />
     );
@@ -389,15 +369,12 @@ export function App() {
     return (
       <LoginScreen
         languageCode={languageCode}
-        profiles={profiles}
-        loading={profilesLoading}
         onSignedIn={(profile) => enterApp(profile)}
         onGuest={() => {
           clearSession();
           enterApp(null);
         }}
         onGoCreate={() => setGate('create')}
-        onRefreshProfiles={loadProfiles}
         onAdminSignedIn={(signedInAdmin) => {
           setAdmin(signedInAdmin);
           enterApp(null);
@@ -411,7 +388,6 @@ export function App() {
       <CreateProfileScreen
         languageCode={languageCode}
         onCreated={(profile) => {
-          void loadProfiles();
           enterApp(profile);
         }}
         onBack={() => setGate('login')}
@@ -425,7 +401,6 @@ export function App() {
         languageCode={languageCode}
         wasGuest={wasGuestClosed}
         onSignInAgain={() => {
-          void loadProfiles();
           setGate('login');
         }}
       />
@@ -497,7 +472,6 @@ export function App() {
                 setPdfDownloadedForScan(false);
                 if (activeProfile) {
                   void loadHistory(activeProfile);
-                  void loadProfiles();
                 }
                 setRoute('report');
               }}
@@ -524,7 +498,7 @@ export function App() {
               onRunDemo={() => void activateDemo('report')}
               onGoQa={() => setRoute('ask')}
               onDownloadPdf={(clips) => {
-                if (scanResult) handleDownloadPdfForScan(scanResult, clips);
+                if (scanResult) void handleDownloadPdfForScan(scanResult, clips);
               }}
             />
           )}
@@ -605,7 +579,6 @@ export function App() {
                 setAdmin(null);
                 setActiveProfile(null);
                 setHistoryEntries([]);
-                void loadProfiles();
                 setGate('login');
               }}
             />
@@ -639,7 +612,7 @@ export function App() {
               <button
                 type="button"
                 className="btn btn-primary btn-wide"
-                onClick={() => handleDownloadPdfForScan(scanResult, {})}
+                onClick={() => void handleDownloadPdfForScan(scanResult, {})}
               >
                 <DownloadIcon size={18} />
                 <span>{appP('end_session_download_first')}</span>

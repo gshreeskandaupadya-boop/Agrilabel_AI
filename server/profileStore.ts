@@ -33,7 +33,17 @@ export interface PublicProfile {
 
 export type VerifyPinResult =
   | { ok: true; profile: PublicProfile }
-  | { ok: false; code: 'not_found' | 'invalid_pin' | 'wrong_pin' | 'locked'; message: string; remaining_attempts?: number; locked_seconds?: number };
+  | { ok: false; code: 'not_found' | 'invalid_pin' | 'wrong_pin' | 'locked' | 'invalid_name'; message: string; remaining_attempts?: number; locked_seconds?: number };
+
+export const WRONG_NAME_OR_PIN = 'Wrong name or PIN.';
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeName(name: unknown): string {
+  return String(name ?? '').trim().replace(/\s+/g, ' ');
+}
 
 export function isValidProfileId(id: string): boolean {
   return UUID_V4_RE.test(id);
@@ -118,8 +128,8 @@ export async function createProfile(input: {
   name: unknown;
   pin: unknown;
   language?: unknown;
-}): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string }> {
-  const name = String(input.name ?? '').trim().replace(/\s+/g, ' ');
+}): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string; code?: string }> {
+  const name = normalizeName(input.name);
   if (!name || name.length > 40) {
     return { ok: false, error: 'Enter a name between 1 and 40 characters.' };
   }
@@ -128,9 +138,9 @@ export async function createProfile(input: {
     return { ok: false, error: 'Enter a 4-digit PIN using numbers only.' };
   }
   const col = await profilesCol();
-  const existing = await col.findOne({ name: { $regex: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
+  const existing = await col.findOne({ name: { $regex: new RegExp(`^${escapeRegExp(name)}$`, 'i') } });
   if (existing) {
-    return { ok: false, error: 'A profile with this name already exists on this device.' };
+    return { ok: false, error: 'A profile with this name already exists on this device.', code: 'name_taken' };
   }
   const saltHex = crypto.randomBytes(16).toString('hex');
   const created: StoredProfile = {
@@ -148,21 +158,12 @@ export async function createProfile(input: {
   return { ok: true, profile: toPublic(created) };
 }
 
-export async function verifyProfilePin(profileId: string, rawPin: unknown): Promise<VerifyPinResult> {
-  if (!isValidProfileId(profileId)) {
-    return { ok: false, code: 'not_found', message: 'Profile not found.' };
-  }
-  const pin = validatePin(rawPin);
-  if (!pin) {
-    return { ok: false, code: 'invalid_pin', message: 'Enter all 4 digits of your PIN.' };
-  }
-  const col = await profilesCol();
-  const doc = await col.findOne({ profile_id: profileId });
-  if (!doc) {
-    return { ok: false, code: 'not_found', message: 'Profile not found.' };
-  }
-
-  const profile = doc as any as StoredProfile;
+async function checkPinAgainstProfile(
+  col: Awaited<ReturnType<typeof profilesCol>>,
+  profile: StoredProfile,
+  pin: string,
+  unifiedError: boolean
+): Promise<VerifyPinResult> {
   const now = Date.now();
   if (profile.locked_until && profile.locked_until > now) {
     const secs = Math.ceil((profile.locked_until - now) / 1000);
@@ -183,7 +184,7 @@ export async function verifyProfilePin(profileId: string, rawPin: unknown): Prom
 
   if (verifyHash(pin, profile.pin_salt, profile.pin_hash)) {
     await col.updateOne(
-      { profile_id: profileId },
+      { profile_id: profile.profile_id },
       { $set: { failed_attempts: 0, locked_until: 0 } }
     );
     return { ok: true, profile: toPublic(profile) };
@@ -194,7 +195,7 @@ export async function verifyProfilePin(profileId: string, rawPin: unknown): Prom
   if (nextAttempts >= MAX_PIN_ATTEMPTS) {
     profile.locked_until = now + LOCKOUT_SECONDS * 1000;
     await col.updateOne(
-      { profile_id: profileId },
+      { profile_id: profile.profile_id },
       { $set: { failed_attempts: nextAttempts, locked_until: profile.locked_until } }
     );
     return {
@@ -208,15 +209,58 @@ export async function verifyProfilePin(profileId: string, rawPin: unknown): Prom
 
   const remaining = MAX_PIN_ATTEMPTS - nextAttempts;
   await col.updateOne(
-    { profile_id: profileId },
+    { profile_id: profile.profile_id },
     { $set: { failed_attempts: nextAttempts } }
   );
   return {
     ok: false,
     code: 'wrong_pin',
-    message: `Wrong PIN. ${remaining} ${remaining === 1 ? 'try' : 'tries'} left.`,
+    message: unifiedError
+      ? WRONG_NAME_OR_PIN
+      : `Wrong PIN. ${remaining} ${remaining === 1 ? 'try' : 'tries'} left.`,
     remaining_attempts: remaining,
   };
+}
+
+export async function verifyProfilePin(profileId: string, rawPin: unknown): Promise<VerifyPinResult> {
+  if (!isValidProfileId(profileId)) {
+    return { ok: false, code: 'not_found', message: 'Profile not found.' };
+  }
+  const pin = validatePin(rawPin);
+  if (!pin) {
+    return { ok: false, code: 'invalid_pin', message: 'Enter all 4 digits of your PIN.' };
+  }
+  const col = await profilesCol();
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) {
+    return { ok: false, code: 'not_found', message: 'Profile not found.' };
+  }
+  return checkPinAgainstProfile(col, doc as any as StoredProfile, pin, false);
+}
+
+/**
+ * Private sign-in by name + PIN. Name matching is case-insensitive and the
+ * error is unified ("Wrong name or PIN.") so the response never reveals
+ * whether a profile with that name exists. The per-profile lockout from
+ * verifyProfilePin applies unchanged.
+ */
+export async function verifyProfileByName(nameInput: unknown, rawPin: unknown): Promise<VerifyPinResult> {
+  const name = normalizeName(nameInput);
+  if (!name) {
+    return { ok: false, code: 'invalid_name', message: WRONG_NAME_OR_PIN };
+  }
+  const pin = validatePin(rawPin);
+  if (!pin) {
+    return { ok: false, code: 'invalid_pin', message: WRONG_NAME_OR_PIN };
+  }
+  const col = await profilesCol();
+  const doc = await col.findOne({
+    name: { $regex: new RegExp(`^${escapeRegExp(name)}$`, 'i') },
+  });
+  if (!doc) {
+    return { ok: false, code: 'not_found', message: WRONG_NAME_OR_PIN };
+  }
+  return checkPinAgainstProfile(col, doc as any as StoredProfile, pin, true);
 }
 
 export async function updateProfilePin(

@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getPhrase } from '../../shared/phrases';
 import { DisplayLanguage, ProfileSummary } from '../../shared/types';
-import { formatProfileDate } from '../utils/resultPresentation';
-import { HazardIcon, LockIcon, LogoMark, UserIcon } from './Icons';
+import { HazardIcon, LockIcon, LogoMark } from './Icons';
 import { PinInput } from './PinInput';
 import { SafetyBanner } from './SafetyBanner';
 
@@ -11,6 +10,8 @@ const LANG_OPTIONS: Array<{ code: DisplayLanguage; label: string }> = [
   { code: 'hi', label: 'हिन्दी' },
   { code: 'kn', label: 'ಕನ್ನಡ' },
 ];
+
+const LAST_NAME_KEY = 'agrilabel_last_name_v1';
 
 export const WelcomeScreen: React.FC<{
   languageCode: DisplayLanguage;
@@ -58,25 +59,21 @@ export const WelcomeScreen: React.FC<{
 
 export const LoginScreen: React.FC<{
   languageCode: DisplayLanguage;
-  profiles: ProfileSummary[];
-  loading: boolean;
   onSignedIn: (profile: ProfileSummary) => void;
   onGuest: () => void;
   onGoCreate: () => void;
-  onRefreshProfiles: () => Promise<void>;
   onAdminSignedIn: (admin: { username: string; role: string }) => void;
-}> = ({
-  languageCode,
-  profiles,
-  loading,
-  onSignedIn,
-  onGuest,
-  onGoCreate,
-  onRefreshProfiles,
-  onAdminSignedIn,
-}) => {
+}> = ({ languageCode, onSignedIn, onGuest, onGoCreate, onAdminSignedIn }) => {
   const p = (k: string) => getPhrase(k, languageCode);
-  const [selectedId, setSelectedId] = useState<string>(profiles[0]?.profile_id || '');
+  // Private sign-in: name + PIN only. The last-used name is remembered on
+  // this device only (localStorage), never sent anywhere else.
+  const [name, setName] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(LAST_NAME_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [pin, setPin] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [lockedSecs, setLockedSecs] = useState(0);
@@ -88,25 +85,6 @@ export const LoginScreen: React.FC<{
   const [adminBusy, setAdminBusy] = useState(false);
 
   useEffect(() => {
-    if (!selectedId && profiles.length > 0) {
-      setSelectedId(profiles[0].profile_id);
-    } else if (selectedId && !profiles.some((p) => p.profile_id === selectedId)) {
-      setSelectedId(profiles[0]?.profile_id || '');
-    }
-  }, [profiles, selectedId]);
-
-  const selectedProfile = profiles.find((p) => p.profile_id === selectedId) || null;
-
-  useEffect(() => {
-    if (!selectedProfile) {
-      setLockedSecs(0);
-      return;
-    }
-    const rem = Math.max(0, Math.ceil(((selectedProfile.locked_until || 0) - Date.now()) / 1000));
-    setLockedSecs(rem);
-  }, [selectedProfile]);
-
-  useEffect(() => {
     if (lockedSecs <= 0) return;
     const t = window.setInterval(() => {
       setLockedSecs((s) => (s > 1 ? s - 1 : 0));
@@ -115,24 +93,35 @@ export const LoginScreen: React.FC<{
   }, [lockedSecs]);
 
   const submitPin = async (pinValue: string) => {
-    if (!selectedId || pinValue.length !== 4 || submitting || lockedSecs > 0) return;
+    const trimmedName = name.trim();
+    if (!trimmedName || pinValue.length !== 4 || submitting || lockedSecs > 0) return;
     setSubmitting(true);
     setErrorMsg('');
     try {
       const resp = await fetch('/api/profiles/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profile_id: selectedId, pin: pinValue }),
+        body: JSON.stringify({ name: trimmedName, pin: pinValue }),
       });
-      const data = await resp.json();
+      const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         setPin('');
-        setErrorMsg(data.error || p('login_wrong_pin'));
-        if (typeof data.locked_seconds === 'number' && data.locked_seconds > 0) {
-          setLockedSecs(data.locked_seconds);
+        if (data.code === 'rate_limited') {
+          setErrorMsg(p('login_rate_limited'));
+        } else if (data.code === 'locked') {
+          if (typeof data.locked_seconds === 'number' && data.locked_seconds > 0) {
+            setLockedSecs(data.locked_seconds);
+          }
+          setErrorMsg(p('login_wrong_name_or_pin'));
+        } else {
+          setErrorMsg(p('login_wrong_name_or_pin'));
         }
-        await onRefreshProfiles();
         return;
+      }
+      try {
+        window.localStorage.setItem(LAST_NAME_KEY, trimmedName);
+      } catch {
+        // Ignore storage errors
       }
       onSignedIn(data.profile as ProfileSummary);
     } catch {
@@ -179,89 +168,69 @@ export const LoginScreen: React.FC<{
           </div>
           <h1>{p('login_heading')}</h1>
 
-          {loading ? (
-            <p className="muted">{p('login_loading')}</p>
-          ) : profiles.length === 0 ? (
-            <div className="alert-slate">{p('login_no_profiles')}</div>
-          ) : (
-            <div role="radiogroup" aria-label={p('login_local_profiles')} style={{ marginTop: '0.65rem' }}>
-              {profiles.map((p) => {
-                const isSel = p.profile_id === selectedId;
-                return (
-                  <button
-                    key={p.profile_id}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSel}
-                    className={`profile-row${isSel ? ' selected' : ''}`}
-                    onClick={() => {
-                      setSelectedId(p.profile_id);
-                      setPin('');
-                      setErrorMsg('');
-                    }}
-                  >
-                    <span className="avatar" aria-hidden="true">
-                      <UserIcon size={18} />
-                    </span>
-                    <span style={{ flex: 1 }}>
-                      <strong>{p.name}</strong>
-                      <small>{formatProfileDate(p.last_scan_at)}</small>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {selectedProfile && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submitPin(pin);
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitPin(pin);
+            }}
+            style={{ marginTop: '0.8rem' }}
+          >
+            <label className="field-label" htmlFor="login-name" style={{ marginTop: 0 }}>
+              {p('create_profile_name')}
+            </label>
+            <input
+              id="login-name"
+              type="text"
+              className="text-input"
+              autoComplete="username"
+              value={name}
+              disabled={submitting}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (errorMsg) setErrorMsg('');
               }}
-              style={{ marginTop: '0.8rem' }}
+            />
+
+            <label className="field-label" htmlFor="login-pin-0" style={{ marginTop: '0.7rem' }}>
+              {p('login_pin_label')}
+            </label>
+            <PinInput
+              idPrefix="login-pin"
+              languageCode={languageCode}
+              value={pin}
+              error={Boolean(errorMsg)}
+              disabled={submitting || lockedSecs > 0}
+              onChange={(next) => {
+                setPin(next);
+                if (errorMsg && next.length > 0 && lockedSecs <= 0) setErrorMsg('');
+              }}
+            />
+
+            {(errorMsg || lockedSecs > 0) && (
+              <div className="err-inline" role="alert">
+                <HazardIcon size={16} />
+                <span>
+                  {lockedSecs > 0
+                    ? p('login_locked_template').replace('{seconds}', String(lockedSecs))
+                    : errorMsg}
+                </span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="btn btn-primary btn-wide"
+              disabled={!name.trim() || pin.length !== 4 || submitting || lockedSecs > 0}
+              style={{ marginTop: '0.5rem' }}
             >
-              <label className="field-label" htmlFor="login-pin-0" style={{ marginTop: 0 }}>
-                {p('login_pin_label')}
-              </label>
-              <PinInput
-                idPrefix="login-pin"
-                languageCode={languageCode}
-                value={pin}
-                error={Boolean(errorMsg)}
-                disabled={submitting || lockedSecs > 0}
-                onChange={(next) => {
-                  setPin(next);
-                  if (errorMsg && next.length > 0 && lockedSecs <= 0) setErrorMsg('');
-                }}
-              />
+              <LockIcon size={16} />
+              <span>{submitting ? p('login_signing_in') : p('login_sign_in')}</span>
+            </button>
 
-              {(errorMsg || lockedSecs > 0) && (
-                <div className="err-inline" role="alert">
-                  <HazardIcon size={16} />
-                  <span>
-                    {lockedSecs > 0
-                      ? p('login_locked_template').replace('{seconds}', String(lockedSecs))
-                      : errorMsg}
-                  </span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                className="btn btn-primary btn-wide"
-                disabled={pin.length !== 4 || submitting || lockedSecs > 0}
-                style={{ marginTop: '0.5rem' }}
-              >
-                <LockIcon size={16} />
-                <span>{submitting ? p('login_signing_in') : p('login_sign_in')}</span>
-              </button>
-
-              {errorMsg && (
-                <small style={{ marginTop: '0.5rem' }}>{p('login_forgot_pin')}</small>
-              )}
-            </form>
-          )}
+            {errorMsg && (
+              <small style={{ marginTop: '0.5rem' }}>{p('login_forgot_pin')}</small>
+            )}
+          </form>
 
           <div className="btn-stack" style={{ marginTop: '0.85rem' }}>
             <button type="button" className="btn btn-wide" onClick={onGuest}>
@@ -365,7 +334,13 @@ export const CreateProfileScreen: React.FC<{
       });
       const data = await resp.json();
       if (!resp.ok) {
-        setErrorMsg(data.error || p('login_could_not_create'));
+        setErrorMsg(
+          data.code === 'name_taken'
+            ? p('create_name_taken')
+            : data.code === 'rate_limited'
+            ? p('login_rate_limited')
+            : data.error || p('login_could_not_create')
+        );
         return;
       }
       onCreated(data.profile as ProfileSummary);

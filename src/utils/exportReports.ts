@@ -14,6 +14,7 @@ import {
 import { getPhrase, getReviewStatusNote } from '../../shared/phrases';
 import { EvidenceClipResult } from './evidenceClips';
 import { friendlyStatus, isSyntheticScan, sourceSideLabel } from './resultPresentation';
+import { renderLocalizedReportPdf } from './reportPdfCanvas';
 
 export const FIELD_DISPLAY_NAMES: Record<string, string> = {
   product_name: 'Product Name',
@@ -817,6 +818,22 @@ export function exportPdfBlob(
   }
 
   return doc.output('blob');
+}
+
+/**
+ * Language-aware PDF entry point. English keeps the selectable-text jsPDF
+ * path above; Hindi/Kannada are rendered with browser canvas (Indic
+ * shaping) because Helvetica has no Devanagari/Kannada glyphs.
+ */
+export async function exportReportPdfBlob(
+  scan: LabelScanResult,
+  clips: Record<string, EvidenceClipResult> = {}
+): Promise<Blob> {
+  const lang = scan.language || 'en';
+  if (lang === 'hi' || lang === 'kn') {
+    return renderLocalizedReportPdf(scan, clips, lang);
+  }
+  return exportPdfBlob(scan, clips);
 }
 
 export function triggerDownload(filename: string, content: string | Blob, mimeType: string) {

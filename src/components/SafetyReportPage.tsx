@@ -6,10 +6,7 @@ import {
   ExtractedField,
   FieldStatus,
   LabelScanResult,
-  MIXING_DISCLAIMER,
   ProductCategory,
-  READ_OK_DISCLAIMER,
-  VERBATIM_DOSE_WARNING,
 } from '../../shared/types';
 import { EvidenceClipResult, generateClipMapForScan } from '../utils/evidenceClips';
 import { FieldCardData, buildFieldCardData } from '../utils/exportReports';
@@ -24,8 +21,8 @@ import {
 } from '../utils/resultPresentation';
 import {
   TtsDiagnostics,
-  buildSafetyWarningsSpeechText,
-  speakOfflineText,
+  buildLocalizedSpeechSegments,
+  speakSegments,
   stopOfflineSpeech,
 } from '../utils/tts';
 import { isHttpMode } from '../utils/apiMode';
@@ -241,9 +238,17 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
     }
   }
 
-  // Read aloud is English only and needs a local voice (per UIUX_SPEC.md)
-  const englishVoices = ttsDiag.voices_by_language.en ?? [];
-  const canSpeak = englishVoices.length > 0;
+  // Read aloud speaks in the selected language: translated phrases use a
+  // hi/kn voice, printed English values use an English voice, queued in
+  // order. Without a voice for the selected language we say so (and show
+  // how to add one) instead of silently switching language.
+  const selectedVoices = ttsDiag.voices_by_language[languageCode] ?? [];
+  const canSpeak = selectedVoices.length > 0;
+  const voiceLangName = (code: string) => p(`lang_display_${code}`);
+  const noVoiceMessage = (codes: string[]) =>
+    `${codes
+      .map((c) => p('tts_no_voice_selected_template').replace('{language}', voiceLangName(c)))
+      .join(' ')} ${p('tts_install_guidance_selected')}`;
 
   const handleToggleSpeech = () => {
     if (speaking) {
@@ -253,11 +258,27 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
       return;
     }
     if (!canSpeak) return;
-    setSpeaking(true);
-    speakOfflineText(buildSafetyWarningsSpeechText(scan), 'en', readAloudRate, (msg) => {
-      setAudioMsg(msg);
-      if (/finished|stopped|unavailable|no /i.test(msg)) setSpeaking(false);
+    const segments = buildLocalizedSpeechSegments(scan, languageCode);
+    let missingNote = '';
+    const spoken = speakSegments(segments, readAloudRate, (msg) => {
+      if (msg.startsWith('missing:')) {
+        missingNote = noVoiceMessage(msg.slice('missing:'.length).split(','));
+        setAudioMsg(missingNote);
+      } else if (msg === 'finished') {
+        setSpeaking(false);
+        setAudioMsg(missingNote || p('tts_finished'));
+      } else if (msg === 'error') {
+        setSpeaking(false);
+        setAudioMsg(p('tts_speech_error'));
+      }
     });
+    if (!spoken) {
+      setSpeaking(false);
+      if (!missingNote) setAudioMsg(noVoiceMessage([languageCode]));
+    } else {
+      setSpeaking(true);
+      if (!missingNote) setAudioMsg('');
+    }
   };
 
   const renderEvidenceArea = (card: FieldCardData) => {
@@ -405,7 +426,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
               }
               return <pre className="dose-verbatim">{card.value}</pre>;
             })()}
-            <p className="dose-warning">{VERBATIM_DOSE_WARNING}</p>
+            <p className="dose-warning">{p('dose_warning')}</p>
             {renderEvidenceArea(card)}
           </div>
         ) : card.status === FieldStatus.READ_OK && card.value ? (
@@ -430,7 +451,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
             )}
             {isMix && (
               <small style={{ color: 'var(--amber)', fontWeight: 700, marginBottom: '0.25rem' }}>
-                {MIXING_DISCLAIMER}
+                {p('mixing_disclaimer')}
               </small>
             )}
             {renderEvidenceArea(card)}
@@ -552,7 +573,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
               {scanSource || p('report_active_report')} · {p('report_scan_id_label')} <code>{scan.scan_id}</code>
             </p>
             <p className="muted" style={{ fontSize: '0.88rem' }}>
-              <strong>{p('report_read_from_label_means')}</strong> {READ_OK_DISCLAIMER}
+              <strong>{p('report_read_from_label_means')}</strong> {p('status_READ_OK')}
             </p>
             <pre className="raw-pre">{scan.raw_ocr_text || p('report_no_raw_text')}</pre>
           </div>
@@ -580,7 +601,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
           <span>{speaking ? p('report_stop_reading') : p('report_listen_btn')}</span>
         </button>
         {!canSpeak && (
-          <small>{p('report_no_voice_note')}</small>
+          <small>{noVoiceMessage([languageCode])}</small>
         )}
         {audioMsg && <small role="status">{audioMsg}</small>}
 
@@ -616,7 +637,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
           className="btn"
           disabled={!canSpeak}
           onClick={handleToggleSpeech}
-          aria-label={canSpeak ? p('report_listen_btn') : p('report_read_aloud_unavailable')}
+          aria-label={canSpeak ? p('report_listen_btn') : noVoiceMessage([languageCode])}
         >
           <VolumeIcon size={18} />
           <span>{speaking ? p('report_stop_short') : p('report_listen_short')}</span>

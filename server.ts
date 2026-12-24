@@ -41,10 +41,11 @@ import {
   deleteProfile,
   getPublicProfile,
   isValidProfileId,
-  listProfiles,
   updateProfileLanguage,
   updateProfilePin,
+  verifyProfileByName,
   verifyProfilePin,
+  WRONG_NAME_OR_PIN,
 } from './server/profileStore.js';
 import {
   authenticateAdmin,
@@ -128,7 +129,30 @@ async function startServer() {
   }
 
   const app = express();
-  
+  app.set('trust proxy', 1);
+
+  // Simple per-IP rate limit for the public auth endpoints below.
+  const ipBuckets = new Map<string, number[]>();
+  const rateLimitByIp = (limit: number, windowMs: number) =>
+    (req: express.Request, res: express.Response, next: express.NextFunction): void => {
+      const ip = req.ip || req.socket.remoteAddress || 'unknown';
+      const now = Date.now();
+      const key = `${req.path}|${ip}`;
+      const hits = (ipBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs);
+      if (hits.length >= limit) {
+        res.status(429).json({ error: 'Too many attempts. Wait a moment and try again.', code: 'rate_limited' });
+        return;
+      }
+      hits.push(now);
+      ipBuckets.set(key, hits);
+      if (ipBuckets.size > 5000) {
+        for (const [k, v] of ipBuckets) {
+          if (!v.some((ts) => now - ts < windowMs)) ipBuckets.delete(k);
+        }
+      }
+      next();
+    };
+
   // CORS — allow only CLIENT_ORIGIN in production, all in dev
   app.use(cors({
     origin: corsOrigin(),
@@ -164,20 +188,15 @@ async function startServer() {
     return res.json(result);
   });
 
-  // ---- Profile routes (no auth required — local device profiles) ----
-  app.get('/api/profiles', async (_req, res) => {
-    const profiles = await listProfiles();
-    return res.json({ profiles });
-  });
-
-  app.post('/api/profiles', async (req, res) => {
+  // ---- Profile routes (private: no public profile list; sign in by name + PIN) ----
+  app.post('/api/profiles', rateLimitByIp(10, 60_000), async (req, res) => {
     const result = await createProfile({
       name: req.body?.name,
       pin: req.body?.pin,
       language: req.body?.language,
     });
     if (!result.ok) {
-      return res.status(400).json({ error: result.error });
+      return res.status(400).json({ error: result.error, code: result.code });
     }
     return res.status(201).json({
       profile: result.profile,
@@ -185,20 +204,24 @@ async function startServer() {
     });
   });
 
-  app.post('/api/profiles/login', async (req, res) => {
-    const profileId = String(req.body?.profile_id ?? '');
-    const result = await verifyProfilePin(profileId, req.body?.pin);
+  app.post('/api/profiles/login', rateLimitByIp(15, 60_000), async (req, res) => {
+    const name = String(req.body?.name ?? '');
+    const result = name.trim()
+      ? await verifyProfileByName(name, req.body?.pin)
+      : await verifyProfilePin(String(req.body?.profile_id ?? ''), req.body?.pin);
     if (!result.ok) {
       const status =
         result.code === 'locked'
           ? 429
-          : result.code === 'not_found'
-          ? 404
-          : result.code === 'wrong_pin'
+          : result.code === 'not_found' || result.code === 'wrong_pin'
           ? 401
           : 400;
       return res.status(status).json({
-        error: result.message,
+        // One unified error so responses never reveal whether a name exists.
+        error:
+          result.code === 'not_found' || result.code === 'wrong_pin'
+            ? WRONG_NAME_OR_PIN
+            : result.message,
         code: result.code,
         remaining_attempts: result.remaining_attempts,
         locked_seconds: result.locked_seconds,

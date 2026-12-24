@@ -1,11 +1,9 @@
+import { getPhrase } from '../../shared/phrases';
 import {
   FieldStatus,
   LabelScanResult,
-  MANDATORY_SAFETY_BANNER,
-  MIXING_DISCLAIMER,
-  coreFieldsForCategory,
+  ProductCategory,
 } from '../../shared/types';
-import { FieldCardData } from './exportReports';
 
 export interface TtsDiagnostics {
   engine_available: boolean;
@@ -68,113 +66,140 @@ export function getTtsDiagnostics(): TtsDiagnostics {
   };
 }
 
-function formatFieldForSpeech(fieldName: string, scan: LabelScanResult): string {
-  const label = fieldName.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
-  const field = scan.fields[fieldName];
-  if (!field || field.status === FieldStatus.NOT_DETECTED) {
-    return `${label}: Not detected by scan. Check the printed label.`;
-  }
-  if (field.status === FieldStatus.CONFLICT) {
-    return `${label}: Conflict detected between label images. Do not treat either value as confirmed. Check the physical label and consult an agricultural officer.`;
-  }
-  if (field.status === FieldStatus.UNREADABLE || field.status === FieldStatus.AMBIGUOUS) {
-    return `${label}: Status is ${field.status}. Check the physical label carefully.`;
-  }
-  if (field.status === FieldStatus.NOT_APPLICABLE) {
-    return `${label}: Not applicable.`;
-  }
-  const extra = fieldName === 'do_not_mix' ? ` ${MIXING_DISCLAIMER}` : '';
-  const note = scan.scan_id.startsWith('synthetic-')
-    ? 'Matches pre-transcribed sample text. Live OCR was bypassed.'
-    : 'Matches scanned text, not independently verified.';
-  return `${label}: ${field.value}. ${note}${extra}`;
+export type SpeechLang = 'en' | 'hi' | 'kn';
+
+export interface SpeechSegment {
+  text: string;
+  lang: SpeechLang;
 }
 
-export function buildSafetyWarningsSpeechText(scan: LabelScanResult): string {
-  const parts = [`Safety notice: ${MANDATORY_SAFETY_BANNER}`];
+/** Language of a printed value, by script. Latin printed text stays English. */
+export function detectScriptLang(text: string): SpeechLang {
+  if (/[\u0900-\u097F]/.test(text)) return 'hi';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'kn';
+  return 'en';
+}
+
+const SAFETY_SPEECH_FIELDS_PESTICIDE = ['protective_equipment', 'first_aid', 'do_not_mix', 'waiting_period'];
+const SAFETY_SPEECH_FIELDS_FERTILIZER = [
+  'protective_equipment',
+  'first_aid',
+  'toxicity_warning',
+  'precautions',
+  'do_not_mix',
+  'storage_instruction',
+  'disposal_instruction',
+];
+
+/**
+ * Builds the read-aloud queue in speaking order: translated UI phrases in
+ * the selected language, printed label values verbatim (voiced by script).
+ * The English safety line always comes first, with the translated line
+ * immediately after it when Hindi/Kannada is selected.
+ */
+export function buildLocalizedSpeechSegments(
+  scan: LabelScanResult,
+  languageCode: SpeechLang
+): SpeechSegment[] {
+  const p = (k: string) => getPhrase(k, languageCode);
+  const segments: SpeechSegment[] = [];
+  const push = (text: string, lang: SpeechLang) => {
+    const clean = (text ?? '').trim();
+    if (clean) segments.push({ text: clean, lang });
+  };
+
+  push(getPhrase('mandatory_safety_warning', 'en'), 'en');
+  if (languageCode !== 'en') push(p('mandatory_safety_warning'), languageCode);
+
   if (scan.scan_id.startsWith('synthetic-')) {
-    parts.push('Synthetic demonstration, not a real agricultural product. Live OCR was bypassed.');
+    push(`${p('report_synthetic_title')} ${p('report_synthetic_body')}`, languageCode);
   }
+
+  const titleValue = scan.fields.product_name?.value || scan.fields.product_identifier?.value;
+  if (titleValue) {
+    push(titleValue, detectScriptLang(titleValue));
+  } else {
+    const cat = scan.product_category === ProductCategory.FERTILIZER ? p('common_fertilizer') : p('common_pesticide');
+    push(`${cat} ${p('common_label')}`, languageCode);
+  }
+
   const safetyFields =
-    scan.product_category === 'pesticide'
-      ? ['protective_equipment', 'first_aid', 'do_not_mix', 'waiting_period']
-      : ['protective_equipment','first_aid','toxicity_warning','precautions','do_not_mix','storage_instruction','disposal_instruction'];
+    scan.product_category === ProductCategory.PESTICIDE
+      ? SAFETY_SPEECH_FIELDS_PESTICIDE
+      : SAFETY_SPEECH_FIELDS_FERTILIZER;
+
   for (const fname of safetyFields) {
-    parts.push(formatFieldForSpeech(fname, scan));
-  }
-  if (scan.conflicts_detected > 0) {
-    parts.push(
-      `Warning: ${scan.conflicts_detected} conflicting field detected. Compare the physical packaging and consult an agricultural officer.`
-    );
-  }
-  return parts.join(' ');
-}
-
-export function buildFullReportSpeechText(scan: LabelScanResult): string {
-  const parts = [`AgriLabel AI report. ${MANDATORY_SAFETY_BANNER}`];
-  if (scan.scan_id.startsWith('synthetic-')) {
-    parts.push('Synthetic demonstration, not a real agricultural product. Live OCR was bypassed.');
-  }
-  for (const fname of Array.from(new Set([...coreFieldsForCategory(scan.product_category),...Object.keys(scan.fields)]))) {
-    parts.push(formatFieldForSpeech(fname, scan));
-  }
-  return parts.join(' ');
-}
-
-export function buildSectionSpeechText(
-  sectionTitle: string,
-  cards: FieldCardData[]
-): string {
-  const parts = [`${sectionTitle}.`];
-  for (const card of cards) {
-    const title = card.field_name.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
-    if (card.status === FieldStatus.CONFLICT) {
-      parts.push(
-        `${title}: Conflict detected. Compare the physical label and consult an agricultural officer.`
-      );
-    } else if (card.status === FieldStatus.READ_OK && card.value) {
-      parts.push(
-        `${title}: ${card.value}. ${card.disclaimer || 'Matches scanned text, not independently verified.'}`
-      );
-    } else {
-      parts.push(`${title}: ${card.action || card.status}`);
+    const field = scan.fields[fname];
+    const labelText = getPhrase(fname, languageCode);
+    push(labelText === fname ? fname.replace(/_/g, ' ') : labelText, languageCode);
+    const status = field?.status ?? FieldStatus.NOT_DETECTED;
+    push(p(`status_${status}`), languageCode);
+    if (status === FieldStatus.CONFLICT) {
+      push(p('report_conflict_modal_body'), languageCode);
+      continue;
+    }
+    if (status === FieldStatus.READ_OK && field?.value) {
+      push(field.value, detectScriptLang(field.value));
+      push(p('status_READ_OK'), languageCode);
+    }
+    if (fname === 'do_not_mix' || fname === 'tank_mixing') {
+      push(p('mixing_disclaimer'), languageCode);
     }
   }
-  return parts.join(' ');
+
+  if (scan.conflicts_detected > 0) {
+    push(p('report_conflict_between_note'), languageCode);
+  }
+
+  return segments;
 }
 
-export function speakOfflineText(
-  text: string,
-  language: 'en' | 'hi' | 'kn',
+/**
+ * Speaks queued segments in order, each with a voice for its own language.
+ * A segment whose language has no installed voice is never voiced in a
+ * different language; it is reported via onStatus("missing:<langs>") so
+ * the caller can explain and show install guidance.
+ * onStatus codes: "missing:hi,kn" | "finished" | "error" | "unavailable".
+ */
+export function speakSegments(
+  segments: SpeechSegment[],
   rateMultiplier: number,
   onStatus?: (msg: string) => void
 ): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    onStatus?.('Speech synthesis is unavailable in this browser.');
+    onStatus?.('unavailable');
     return false;
   }
 
   const voices = window.speechSynthesis.getVoices();
-  const matchedVoice = voices.find((v) =>
-    (v.lang || '').toLowerCase().startsWith(language)
-  );
+  const voiceFor = (lang: SpeechLang) =>
+    voices.find((v) => (v.lang || '').toLowerCase().startsWith(lang));
 
-  if (!matchedVoice) {
-    onStatus?.(
-      `No offline '${language.toUpperCase()}' voice is installed on this device. AgriLabel AI never substitutes English audio when Hindi or Kannada is requested.`
-    );
-    return false;
+  const missing = new Set<SpeechLang>();
+  const utterances: SpeechSynthesisUtterance[] = [];
+  for (const seg of segments) {
+    const voice = voiceFor(seg.lang);
+    if (!voice) {
+      missing.add(seg.lang);
+      continue;
+    }
+    const utter = new SpeechSynthesisUtterance(seg.text);
+    utter.voice = voice;
+    utter.lang = voice.lang;
+    utter.rate = rateMultiplier;
+    utterances.push(utter);
   }
 
+  if (missing.size > 0) {
+    onStatus?.(`missing:${[...missing].join(',')}`);
+  }
+  if (!utterances.length) return false;
+
   window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(text);
-  utter.voice = matchedVoice;
-  utter.lang = matchedVoice.lang;
-  utter.rate = rateMultiplier;
-  utter.onend = () => onStatus?.(`Finished reading (${matchedVoice.name}).`);
-  utter.onerror = () => onStatus?.('Offline speech playback encountered an error.');
-  window.speechSynthesis.speak(utter);
-  onStatus?.(`Playing offline audio using ${matchedVoice.name} (${matchedVoice.lang}).`);
+  const last = utterances[utterances.length - 1];
+  last.onend = () => onStatus?.('finished');
+  last.onerror = () => onStatus?.('error');
+  for (const u of utterances) window.speechSynthesis.speak(u);
   return true;
 }
 

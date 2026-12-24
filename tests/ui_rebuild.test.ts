@@ -35,6 +35,8 @@ import {
   statusChipClass,
 } from '../src/utils/resultPresentation.js';
 import { exportPdfBlob } from '../src/utils/exportReports.js';
+import { renderLocalizedReportPdf } from '../src/utils/reportPdfCanvas.js';
+import { buildLocalizedSpeechSegments, detectScriptLang } from '../src/utils/tts.js';
 
 function withTempDataDir(fn: (dir: string) => void | Promise<void>) {
   return async () => {
@@ -360,4 +362,73 @@ test('no screen can render a raw phrase key (every referenced key exists in en/h
   for (const bank of banks) {
     assert.equal(typeof bank['safety_banner'], 'undefined');
   }
+});
+
+test('read-aloud segments queue English line, translated line, and script-voiced values', () => {
+  assert.equal(detectScriptLang('Hello farmer'), 'en');
+  assert.equal(detectScriptLang('नमस्ते किसान'), 'hi');
+  assert.equal(detectScriptLang('ಹಲೋ ರೈತ'), 'kn');
+
+  const scan = makeSampleScan();
+  scan.fields.first_aid = {
+    field_name: 'first_aid',
+    value: 'पानी से धोएं और डॉक्टर को दिखाएं।',
+    status: FieldStatus.READ_OK,
+    source_quotation: 'पानी से धोएं',
+    source_image_id: 'front_1',
+    source_page: 1,
+    bounding_boxes: [],
+    ocr_word_ids: [],
+    ocr_confidence: 0.9,
+    validation_notes: [],
+    candidate_values: [],
+    recommended_action: '',
+  };
+
+  const hi = buildLocalizedSpeechSegments(scan, 'hi');
+  assert.deepEqual(hi[0], { text: MANDATORY_SAFETY_BANNER, lang: 'en' });
+  assert.equal(hi[1].lang, 'hi');
+  assert.ok(hi[1].text.length > 0);
+  const hindiValue = hi.find((s) => s.text.includes('पानी से धोएं'));
+  assert.equal(hindiValue?.lang, 'hi');
+
+  const en = buildLocalizedSpeechSegments(scan, 'en');
+  assert.deepEqual(en[0], { text: MANDATORY_SAFETY_BANNER, lang: 'en' });
+  assert.ok(en.every((s) => s.lang === 'en' || s.lang === 'hi' || s.lang === 'kn'));
+});
+
+test('Hindi canvas PDF draws localized headings with the English safety line', async () => {
+  const scan = { ...makeSampleScan(), language: 'hi' as const };
+  const drawn: string[] = [];
+  const fakeCtx = () => {
+    const noop = () => {};
+    return {
+      fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
+      scale: noop, fillRect: noop, strokeRect: noop, beginPath: noop, rect: noop, fill: noop,
+      stroke: noop, roundRect: noop, moveTo: noop, lineTo: noop, drawImage: noop,
+      fillText: (t: string) => { drawn.push(String(t)); },
+      measureText: (t: string) => ({ width: String(t).length * 6 }),
+    };
+  };
+  const blob = await renderLocalizedReportPdf(scan, {}, 'hi', {
+    createCanvas: ((w: number, h: number) => ({
+      width: w,
+      height: h,
+      getContext: () => fakeCtx(),
+      toDataURL: () => 'data:image/jpeg;base64,eA==',
+    })) as never,
+    loadImage: async () => { throw new Error('no image in test'); },
+    ensureFonts: async () => {},
+  });
+  const text = Buffer.from(await blob.arrayBuffer()).toString('latin1');
+  assert.equal(text.startsWith('%PDF-'), true);
+  assert.ok(drawn.some((d) => d.includes(MANDATORY_SAFETY_BANNER)), 'English safety line must be drawn');
+  assert.ok(
+    drawn.some((d) => d.includes(PHRASE_BANK.languages.hi.phrases['mandatory_safety_warning'])),
+    'Hindi safety line must be drawn'
+  );
+  assert.ok(
+    drawn.some((d) => d.includes(PHRASE_BANK.languages.hi.phrases['report_sec_safety'])),
+    'Hindi section heading must be drawn'
+  );
 });
