@@ -9,9 +9,12 @@ import {
   ScanApiResponse,
 } from '../../shared/types';
 import { getPhrase } from '../../shared/phrases';
-import { renderPdfToPngFiles } from '../utils/pdfRenderer';
-import { CameraIcon, HazardIcon, RotateIcon, TrashIcon, UploadIcon } from './Icons';
+import { CameraIcon, HazardIcon } from './Icons';
 import { ModalSheet } from './ModalSheet';
+import { hasBlockingQuality } from '../utils/photoQuality';
+import { ReadingProgress } from './ReadingProgress';
+import { EmptySlotCard, SlotPreviewCard } from './ScanSlots';
+import { StepsBar } from './StepsBar';
 
 export interface SideUploadState {
   files: File[];
@@ -59,26 +62,6 @@ interface ScanLabelPageProps {
 }
 
 const MAX_MB = MAX_UPLOAD_BYTES / (1024 * 1024);
-
-function hasBlockingQuality(
-  q: QualityReport | null,
-  p: (key: string) => string
-): { blocked: boolean; title: string; advice: string } {
-  if (!q) return { blocked: false, title: '', advice: '' };
-  if (q.is_blurry) {
-    return { blocked: true, title: p('scan_quality_blurry_title'), advice: p('scan_quality_blurry_advice') };
-  }
-  if (q.is_too_dark) {
-    return { blocked: true, title: p('scan_quality_dark_title'), advice: p('scan_quality_dark_advice') };
-  }
-  if (q.is_too_bright) {
-    return { blocked: true, title: p('scan_quality_bright_title'), advice: p('scan_quality_bright_advice') };
-  }
-  if (q.is_low_resolution) {
-    return { blocked: true, title: p('scan_quality_small_title'), advice: p('scan_quality_small_advice') };
-  }
-  return { blocked: false, title: '', advice: '' };
-}
 
 export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
   languageCode,
@@ -264,6 +247,8 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
       let originalPdf: File | undefined;
       if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
         originalPdf = file;
+        // pdf.js is large: load it only when a PDF label is chosen.
+        const { renderPdfToPngFiles } = await import('../utils/pdfRenderer');
         processedFiles = await renderPdfToPngFiles(file);
       }
 
@@ -401,160 +386,23 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     setReadingStep(0);
   };
 
-  const StepsBar = () => (
-    <ol className="steps-bar" aria-label={p('scan_heading')}>
-      {[p('step_add_photos'), p('step_check_photos'), p('step_read_label'), p('step_report')].map((label, idx) => (
-        <li
-          key={label}
-          className={idx < stepIndex ? 'done' : idx === stepIndex ? 'current' : ''}
-        >
-          {label}
-        </li>
-      ))}
-    </ol>
-  );
-
   // ---- Screen 09: Reading ----
   if (isReading) {
-    const stepLabels = [
-      p('reading_step_photos_opened'),
-      p('reading_step_quality_checked'),
-      frontSide.files.length > 1
-        ? fill('reading_step_page_template', { count: String(frontSide.files.length) })
-        : p('reading_step_reading_words'),
-      p('reading_step_matching'),
-    ];
     return (
-      <div>
-        <StepsBar />
-        <div className="reading-box">
-          {frontSide.previewDataUrl && (
-            <img src={frontSide.previewDataUrl} alt={p('scan_front_being_read')} className="reading-thumb" />
-          )}
-          <h1>{p('reading_heading')}</h1>
-          <p className="muted">{p('reading_sub_cloud')}</p>
-
-          <ul className="prog-list" aria-live="polite">
-            {stepLabels.map((lbl, idx) => (
-              <li
-                key={lbl}
-                className={idx < readingStep ? 'done' : idx === readingStep ? 'now' : ''}
-              >
-                {lbl}
-              </li>
-            ))}
-          </ul>
-
-          <button type="button" className="btn" onClick={handleCancelReading}>
-            {p('reading_cancel')}
-          </button>
-        </div>
-      </div>
+      <ReadingProgress
+        languageCode={languageCode}
+        stepIndex={stepIndex}
+        readingStep={readingStep}
+        previewDataUrl={frontSide.previewDataUrl}
+        frontFileCount={frontSide.files.length}
+        onCancel={handleCancelReading}
+      />
     );
   }
 
-  const renderSlotPreview = (side: 'front' | 'back', state: SideUploadState) => {
-    const block = hasBlockingQuality(state.quality, p);
-    const isBad = block.blocked || Boolean(state.previewError) || badSide === side;
-    const softWarnings = state.quality?.warnings?.filter(
-      (w) => !block.blocked && w.trim().length > 0
-    ) ?? [];
-    const sideTitle = side === 'front' ? p('scan_front_side') : p('scan_back_side');
-
-    return (
-      <div className={`shot-card${isBad ? ' bad' : ''}`}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h3 style={{ margin: 0 }}>{sideTitle}</h3>
-          <small>{state.files.length > 1 ? fill('scan_pages_count_template', { count: String(state.files.length) }) : state.dimensions || ''}</small>
-        </div>
-
-        {state.previewDataUrl ? (
-          <img
-            src={state.previewDataUrl}
-            alt={`${sideTitle} ${p('scan_label_preview_suffix')}`}
-            className="shot-img"
-          />
-        ) : (
-          <div className="alert-slate" style={{ textAlign: 'center' }}>
-            {state.previewError || p('scan_checking_photo')}
-          </div>
-        )}
-
-        <p className="shot-status" style={{ fontSize: '0.92rem', margin: '0.4rem 0' }}>
-          {state.previewError
-            ? state.previewError
-            : block.blocked
-            ? block.title
-            : badSide === side
-            ? p('scan_could_not_read_reliably')
-            : p('check_clear')}
-        </p>
-
-        {softWarnings.length > 0 && (
-          <div className="shot-warn">
-            {softWarnings.join(' ')} {p('scan_soft_warning_suffix')}
-          </div>
-        )}
-
-        <div className="btn-row" style={{ marginTop: '0.65rem' }}>
-          <button type="button" className="btn btn-small" onClick={() => void handleRotate(side)}>
-            <RotateIcon size={15} />
-            <span>{p('check_rotate')}</span>
-          </button>
-          <button
-            type="button"
-            className={`btn btn-small${isBad ? ' btn-primary' : ''}`}
-            onClick={() => triggerRetake(side)}
-          >
-            <CameraIcon size={15} />
-            <span>{p('check_retake')}</span>
-          </button>
-          <button type="button" className="btn btn-small" onClick={() => handleRemove(side)}>
-            <TrashIcon size={15} />
-            <span>{p('check_remove')}</span>
-          </button>
-        </div>
-      </div>
-    );
-  };
-
-  const renderEmptySlot = (side: 'front' | 'back') => {
-    const needed = side === 'front';
-    const fileRef = side === 'front' ? frontFileRef : backFileRef;
-    return (
-      <div className="drop-slot">
-        <h3>{needed ? p('scan_front_title') : p('scan_back_title')}</h3>
-        <small style={{ marginBottom: '0.9rem' }}>{needed ? p('scan_front_sub') : p('scan_back_sub')}</small>
-        <div className="btn-stack">
-          <button
-            type="button"
-            className="btn btn-primary btn-wide"
-            onClick={() => void startCamera(side)}
-          >
-            <CameraIcon size={18} />
-            <span>{p('scan_take_photo')}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-wide"
-            onClick={() => fileRef.current?.click()}
-          >
-            <UploadIcon size={18} />
-            <span>{p('scan_choose_file')}</span>
-          </button>
-        </div>
-        {needed && (
-          <small style={{ marginTop: '0.7rem' }}>
-            {fill('scan_formats_note_template', { mb: String(MAX_MB) })}
-          </small>
-        )}
-      </div>
-    );
-  };
-
   return (
     <div>
-      <StepsBar />
+      <StepsBar stepIndex={stepIndex} languageCode={languageCode} />
 
       {/* Hidden file inputs so Retake / Choose file work cleanly on all devices */}
       <input
@@ -680,8 +528,42 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
       )}
 
       <div className="grid-2">
-        {hasFront ? renderSlotPreview('front', frontSide) : renderEmptySlot('front')}
-        {backSide.files.length > 0 ? renderSlotPreview('back', backSide) : renderEmptySlot('back')}
+        {hasFront ? (
+          <SlotPreviewCard
+            side="front"
+            state={frontSide}
+            languageCode={languageCode}
+            isBadSide={badSide === 'front'}
+            onRotate={(s) => void handleRotate(s)}
+            onRetake={triggerRetake}
+            onRemove={handleRemove}
+          />
+        ) : (
+          <EmptySlotCard
+            side="front"
+            languageCode={languageCode}
+            onTakePhoto={(s) => void startCamera(s)}
+            onChooseFile={(s) => (s === 'front' ? frontFileRef : backFileRef).current?.click()}
+          />
+        )}
+        {backSide.files.length > 0 ? (
+          <SlotPreviewCard
+            side="back"
+            state={backSide}
+            languageCode={languageCode}
+            isBadSide={badSide === 'back'}
+            onRotate={(s) => void handleRotate(s)}
+            onRetake={triggerRetake}
+            onRemove={handleRemove}
+          />
+        ) : (
+          <EmptySlotCard
+            side="back"
+            languageCode={languageCode}
+            onTakePhoto={(s) => void startCamera(s)}
+            onChooseFile={(s) => (s === 'front' ? frontFileRef : backFileRef).current?.click()}
+          />
+        )}
       </div>
 
       {hasFront && !frontBlock.blocked && !backBlock.blocked && (

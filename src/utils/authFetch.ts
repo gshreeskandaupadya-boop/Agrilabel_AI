@@ -30,8 +30,7 @@ export function installAuthFetch(): void {
     const signingIn =
       init.method === 'POST' &&
       (url === '/api/profiles' || url === '/api/profiles/login' || url === '/api/auth/login');
-    const listing = url === '/api/profiles' && !init.method;
-    if (!signingIn && !listing && !token) {
+    if (!signingIn && !token) {
       const guest = await plain('/api/session/guest', { method: 'POST' });
       if (guest.ok) setToken((await guest.json()).token);
     }

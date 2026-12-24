@@ -6,13 +6,10 @@ import {
   ExtractedField,
   FieldStatus,
   LabelScanResult,
-  MIXING_DISCLAIMER,
   ProductCategory,
-  READ_OK_DISCLAIMER,
-  VERBATIM_DOSE_WARNING,
 } from '../../shared/types';
-import { EvidenceClipResult, generateClipMapForScan } from '../utils/evidenceClips';
-import { FieldCardData, buildFieldCardData } from '../utils/exportReports';
+import type { EvidenceClipResult } from '../utils/evidenceClips';
+import { FieldCardData, buildFieldCardData } from '../utils/fieldCards';
 import {
   buildPdfFilename,
   compositionLines,
@@ -24,14 +21,15 @@ import {
 } from '../utils/resultPresentation';
 import {
   TtsDiagnostics,
-  buildSafetyWarningsSpeechText,
-  speakOfflineText,
+  buildLocalizedSpeechSegments,
+  speakSegments,
   stopOfflineSpeech,
 } from '../utils/tts';
 import { isHttpMode } from '../utils/apiMode';
-import { EvidenceCanvas } from './EvidenceCanvas';
-import { CameraIcon, DownloadIcon, HazardIcon, ReportIcon, VolumeIcon } from './Icons';
-import { ModalSheet } from './ModalSheet';
+import { CameraIcon } from './Icons';
+import { CheckBox } from './report/CheckBox';
+import { ReportActions } from './report/ReportActions';
+import { ConflictModal, EvidenceModal, PdfReadyModal } from './report/ReportModals';
 import { StatusChip } from './StatusChip';
 
 interface SafetyReportPageProps {
@@ -114,9 +112,11 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
         imageId: f.source_image_id || f.bounding_boxes[0]?.image_id || null,
         boxes: f.bounding_boxes,
       }));
-    void generateClipMapForScan(items, thumbnails).then((map) => {
-      if (active) setClips(map);
-    });
+    void import('../utils/evidenceClips')
+      .then(({ generateClipMapForScan }) => generateClipMapForScan(items, thumbnails))
+      .then((map) => {
+        if (active) setClips(map);
+      });
     return () => {
       active = false;
     };
@@ -241,9 +241,17 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
     }
   }
 
-  // Read aloud is English only and needs a local voice (per UIUX_SPEC.md)
-  const englishVoices = ttsDiag.voices_by_language.en ?? [];
-  const canSpeak = englishVoices.length > 0;
+  // Read aloud speaks in the selected language: translated phrases use a
+  // hi/kn voice, printed English values use an English voice, queued in
+  // order. Without a voice for the selected language we say so (and show
+  // how to add one) instead of silently switching language.
+  const selectedVoices = ttsDiag.voices_by_language[languageCode] ?? [];
+  const canSpeak = selectedVoices.length > 0;
+  const voiceLangName = (code: string) => p(`lang_display_${code}`);
+  const noVoiceMessage = (codes: string[]) =>
+    `${codes
+      .map((c) => p('tts_no_voice_selected_template').replace('{language}', voiceLangName(c)))
+      .join(' ')} ${p('tts_install_guidance_selected')}`;
 
   const handleToggleSpeech = () => {
     if (speaking) {
@@ -253,11 +261,27 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
       return;
     }
     if (!canSpeak) return;
-    setSpeaking(true);
-    speakOfflineText(buildSafetyWarningsSpeechText(scan), 'en', readAloudRate, (msg) => {
-      setAudioMsg(msg);
-      if (/finished|stopped|unavailable|no /i.test(msg)) setSpeaking(false);
+    const segments = buildLocalizedSpeechSegments(scan, languageCode);
+    let missingNote = '';
+    const spoken = speakSegments(segments, readAloudRate, (msg) => {
+      if (msg.startsWith('missing:')) {
+        missingNote = noVoiceMessage(msg.slice('missing:'.length).split(','));
+        setAudioMsg(missingNote);
+      } else if (msg === 'finished') {
+        setSpeaking(false);
+        setAudioMsg(missingNote || p('tts_finished'));
+      } else if (msg === 'error') {
+        setSpeaking(false);
+        setAudioMsg(p('tts_speech_error'));
+      }
     });
+    if (!spoken) {
+      setSpeaking(false);
+      if (!missingNote) setAudioMsg(noVoiceMessage([languageCode]));
+    } else {
+      setSpeaking(true);
+      if (!missingNote) setAudioMsg('');
+    }
   };
 
   const renderEvidenceArea = (card: FieldCardData) => {
@@ -405,7 +429,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
               }
               return <pre className="dose-verbatim">{card.value}</pre>;
             })()}
-            <p className="dose-warning">{VERBATIM_DOSE_WARNING}</p>
+            <p className="dose-warning">{p('dose_warning')}</p>
             {renderEvidenceArea(card)}
           </div>
         ) : card.status === FieldStatus.READ_OK && card.value ? (
@@ -430,7 +454,7 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
             )}
             {isMix && (
               <small style={{ color: 'var(--amber)', fontWeight: 700, marginBottom: '0.25rem' }}>
-                {MIXING_DISCLAIMER}
+                {p('mixing_disclaimer')}
               </small>
             )}
             {renderEvidenceArea(card)}
@@ -461,7 +485,6 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
       ![...SAFETY_FIELDS, ...USE_FIELDS, ...STORAGE_FIELDS, ...ABOUT_FIELDS].includes(k)
   );
 
-  const thumbEntries = Object.entries(thumbnails).slice(0, 2);
   const categoryWarning = scan.warnings.find(
     (w) => w.includes('Pesticide is selected') || w.includes('Category corrected')
   );
@@ -501,44 +524,12 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
         )}
 
         {/* Check these on the bottle */}
-        {checkFields.length > 0 && (
-          <div className="check-box">
-            <div className="check-box-title">
-              <HazardIcon size={18} />
-              <span>
-                {fill(
-                  checkFields.length === 1 ? 'report_check_things_one_template' : 'report_check_things_many_template',
-                  { count: String(checkFields.length) }
-                )}
-              </span>
-            </div>
-            {checkFields.map((f) => {
-              const titleText =
-                cardsByName.get(f.field_name)?.title ||
-                f.field_name.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
-              return (
-                <button
-                  key={f.field_name}
-                  type="button"
-                  className="check-item"
-                  onClick={() => {
-                    if (f.status === FieldStatus.CONFLICT) {
-                      const c = cardsByName.get(f.field_name);
-                      if (c) setConflictCard(c);
-                    } else {
-                      document.getElementById(`field-${f.field_name}`)?.scrollIntoView({ behavior: 'smooth' });
-                    }
-                  }}
-                >
-                  <span>
-                    <strong>{titleText}:</strong> {p(`status_${f.status}`) === `status_${f.status}` ? friendlyStatus(f.status) : p(`status_${f.status}`)}
-                  </span>
-                  <StatusChip status={f.status} languageCode={languageCode} />
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <CheckBox
+          checkFields={checkFields}
+          cardsByName={cardsByName}
+          languageCode={languageCode}
+          onConflictCard={setConflictCard}
+        />
 
         {renderSection('sec-safety', p('report_sec_safety'), [...SAFETY_FIELDS, ...extraConflicts])}
         {renderSection('sec-use', p('report_sec_crop'), USE_FIELDS)}
@@ -552,182 +543,57 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
               {scanSource || p('report_active_report')} · {p('report_scan_id_label')} <code>{scan.scan_id}</code>
             </p>
             <p className="muted" style={{ fontSize: '0.88rem' }}>
-              <strong>{p('report_read_from_label_means')}</strong> {READ_OK_DISCLAIMER}
+              <strong>{p('report_read_from_label_means')}</strong> {p('status_READ_OK')}
             </p>
             <pre className="raw-pre">{scan.raw_ocr_text || p('report_no_raw_text')}</pre>
           </div>
         </details>
       </div>
 
-      {/* Desktop sticky 280px action rail */}
-      <aside className="report-side" aria-label={p('report_actions_aria')}>
-        <button
-          type="button"
-          className="btn btn-primary btn-wide"
-          onClick={() => setPdfModalOpen(true)}
-        >
-          <DownloadIcon size={18} />
-          <span>{p('report_download_pdf')}</span>
-        </button>
-
-        <button
-          type="button"
-          className="btn btn-wide"
-          disabled={!canSpeak}
-          onClick={handleToggleSpeech}
-        >
-          <VolumeIcon size={18} />
-          <span>{speaking ? p('report_stop_reading') : p('report_listen_btn')}</span>
-        </button>
-        {!canSpeak && (
-          <small>{p('report_no_voice_note')}</small>
-        )}
-        {audioMsg && <small role="status">{audioMsg}</small>}
-
-        <button type="button" className="btn btn-wide" onClick={onGoQa}>
-          {p('report_ask_btn')}
-        </button>
-
-        <div className="report-jump">
-          <a href="#sec-safety">{p('report_sec_safety')}</a>
-          <a href="#sec-use">{p('report_sec_crop')}</a>
-          <a href="#sec-storage">{p('report_sec_storage')}</a>
-          <a href="#sec-about">{p('report_sec_about')}</a>
-        </div>
-
-        {hasThumbs && thumbEntries.length > 0 && (
-          <div className="report-thumbs">
-            {thumbEntries.map(([id, t]) => (
-              <img key={id} src={t.dataUrl} alt={fill('report_scanned_page_alt_template', { id })} />
-            ))}
-          </div>
-        )}
-
-        <button type="button" className="btn btn-small btn-wide" onClick={onGoScan}>
-          <CameraIcon size={16} />
-          <span>{p('report_scan_another')}</span>
-        </button>
-      </aside>
-
-      {/* Mobile sticky dock above 5 bottom tabs */}
-      <div className="mobile-dock">
-        <button
-          type="button"
-          className="btn"
-          disabled={!canSpeak}
-          onClick={handleToggleSpeech}
-          aria-label={canSpeak ? p('report_listen_btn') : p('report_read_aloud_unavailable')}
-        >
-          <VolumeIcon size={18} />
-          <span>{speaking ? p('report_stop_short') : p('report_listen_short')}</span>
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => setPdfModalOpen(true)}
-        >
-          <DownloadIcon size={18} />
-          <span>{p('report_download_pdf_short')}</span>
-        </button>
-      </div>
+      <ReportActions
+        languageCode={languageCode}
+        canSpeak={canSpeak}
+        speaking={speaking}
+        audioMsg={audioMsg}
+        noVoiceMessage={noVoiceMessage([languageCode])}
+        thumbnails={thumbnails}
+        showThumbs={hasThumbs}
+        onOpenPdf={() => setPdfModalOpen(true)}
+        onToggleSpeech={handleToggleSpeech}
+        onGoQa={onGoQa}
+        onGoScan={onGoScan}
+      />
 
       {/* Screen 11: Evidence modal / bottom sheet */}
       {evidenceCard && (
-        <ModalSheet
-          title={evidenceCard.title}
-          onClose={() => setEvidenceCard(null)}
+        <EvidenceModal
+          scan={scan}
+          card={evidenceCard}
+          thumbnails={thumbnails}
           languageCode={languageCode}
-        >
-          <div className="evidence-stage">
-            <EvidenceCanvas
-              imageId={
-                evidenceCard.bounding_boxes[0]?.image_id ||
-                scan.fields[evidenceCard.field_name]?.source_image_id
-              }
-              boxes={evidenceCard.bounding_boxes}
-              thumbnails={thumbnails}
-              largeView
-              languageCode={languageCode}
-            />
-          </div>
-          {evidenceCard.value && (
-            <p className="report-val" style={{ marginTop: 0 }}>{evidenceCard.value}</p>
-          )}
-          <small>
-            {sourceSideLabel(
-              scan,
-              evidenceCard.bounding_boxes[0]?.image_id ||
-                scan.fields[evidenceCard.field_name]?.source_image_id,
-              scan.fields[evidenceCard.field_name]?.source_page,
-              languageCode
-            )}
-            . {p('report_evidence_box_note')}
-          </small>
-          <div style={{ marginTop: '1rem' }}>
-            <button type="button" className="btn btn-wide" onClick={() => setEvidenceCard(null)}>
-              {p('common_close')}
-            </button>
-          </div>
-        </ModalSheet>
+          onClose={() => setEvidenceCard(null)}
+        />
       )}
 
       {/* Screen 12: Conflict modal / bottom sheet */}
       {conflictCard && (
-        <ModalSheet
-          title={p('status_chip_CONFLICT')}
-          onClose={() => setConflictCard(null)}
+        <ConflictModal
+          scan={scan}
+          card={conflictCard}
           languageCode={languageCode}
-        >
-          <p className="muted" style={{ marginTop: 0 }}>{conflictCard.title}</p>
-          <div className="conflict-grid">
-            {conflictCard.candidate_values.map((cand, idx) => (
-              <div key={idx} className="conflict-card">
-                <small>{sourceSideLabel(scan, cand.source_image_id, null, languageCode)}</small>
-                <strong className="conflict-val">{cand.value}</strong>
-                {cand.source_quotation && (
-                  <pre className="quote-box" style={{ marginBottom: 0 }}>“{cand.source_quotation}”</pre>
-                )}
-              </div>
-            ))}
-          </div>
-          <p style={{ marginTop: '0.85rem', fontWeight: 600 }}>{p('report_conflict_modal_body')}</p>
-          <button
-            type="button"
-            className="btn btn-primary btn-wide"
-            onClick={() => setConflictCard(null)}
-          >
-            {p('report_i_will_check_bottle')}
-          </button>
-        </ModalSheet>
+          onClose={() => setConflictCard(null)}
+        />
       )}
 
       {/* Screen 18: PDF ready modal / bottom sheet (SINGLE FORMAT ONLY) */}
       {pdfModalOpen && (
-        <ModalSheet
-          title={p('pdf_ready_heading')}
-          onClose={() => setPdfModalOpen(false)}
+        <PdfReadyModal
+          filename={pdfFilename}
+          clips={clips}
           languageCode={languageCode}
-        >
-          <div className="file-box">
-            <ReportIcon size={24} />
-            <div>
-              <strong>{pdfFilename}</strong>
-              <small>{p('report_pdf_sub')}</small>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="btn btn-primary btn-wide"
-            onClick={() => {
-              onDownloadPdf(clips);
-              setPdfModalOpen(false);
-            }}
-          >
-            <DownloadIcon size={18} />
-            <span>{p('report_download_pdf_short')}</span>
-          </button>
-          <small style={{ marginTop: '0.65rem' }}>{p('pdf_ready_note')}</small>
-        </ModalSheet>
+          onClose={() => setPdfModalOpen(false)}
+          onDownload={onDownloadPdf}
+        />
       )}
     </div>
   );

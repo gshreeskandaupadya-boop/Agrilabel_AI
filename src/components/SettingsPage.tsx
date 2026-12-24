@@ -193,18 +193,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <div className="settings-row-info">
             <strong>{p('settings_read_aloud_voice')}</strong>
             <small>
-              {ttsDiag.voices_by_language.en.length > 0
+              {(ttsDiag.voices_by_language[languageCode] ?? []).length > 0
                 ? fill(
-                    ttsDiag.voices_by_language.en.length === 1
-                      ? 'settings_voice_one_template'
-                      : 'settings_voice_many_template',
-                    { count: String(ttsDiag.voices_by_language.en.length) }
+                    (ttsDiag.voices_by_language[languageCode] ?? []).length === 1
+                      ? 'settings_voice_one_lang_template'
+                      : 'settings_voice_many_lang_template',
+                    {
+                      name: p(`lang_display_${languageCode}`),
+                      count: String((ttsDiag.voices_by_language[languageCode] ?? []).length),
+                    }
                   )
-                : p('settings_no_english_voice')}
+                : p('tts_no_voice_selected_template').replace(
+                    '{language}',
+                    p(`lang_display_${languageCode}`)
+                  )}
             </small>
-            {ttsDiag.voices_by_language.en.length === 0 && (
+            {(ttsDiag.voices_by_language[languageCode] ?? []).length === 0 && (
               <small style={{ display: 'block', marginTop: '0.3rem' }}>
-                {p('tts_install_guidance')}
+                {p('tts_install_guidance_selected')}
               </small>
             )}
           </div>

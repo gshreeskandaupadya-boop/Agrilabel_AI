@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {readFileSync} from 'node:fs';
-import {scanOcr} from '../server/ocr.js';
+import {scanOcr, shutdownOcrWorkers} from '../server/ocr.js';
+
+test.after(async () => {
+  await shutdownOcrWorkers();
+});
 import {reportFromOcr} from '../server/pipeline.js';
 import {assistScan,mergeVision} from '../server/hybridVision.js';
 import {answerWithAI} from '../server/openaiQa.js';
