@@ -39,6 +39,7 @@ import { EvidenceClipResult } from './utils/evidenceClips';
 import { exportPdfBlob, triggerDownload } from './utils/exportReports';
 import { buildPdfFilename } from './utils/resultPresentation';
 import { clearSession } from './utils/authFetch';
+import { readSession, writeSession } from './utils/sessionState';
 import { TtsDiagnostics, getTtsDiagnostics, stopOfflineSpeech } from './utils/tts';
 
 type GateView = 'welcome' | 'login' | 'create' | 'app' | 'closed';
@@ -67,14 +68,16 @@ function writeStored(key: string, value: string): void {
 }
 
 export function App() {
+  const [saved] = useState(readSession);
   const [gate, setGate] = useState<GateView>(() => {
+    if (saved.gate) return saved.gate;
     try {
       return window.localStorage.getItem(WELCOMED_KEY) === '1' ? 'login' : 'welcome';
     } catch {
       return 'welcome';
     }
   });
-  const [route, setRoute] = useState<ScreenRoute>('home');
+  const [route, setRoute] = useState<ScreenRoute>(saved.route ?? 'home');
 
   // Preferences (persisted locally — no sensitive data)
   const [languageCode, setLanguageCode] = useState<DisplayLanguage>(() =>
@@ -96,21 +99,21 @@ export function App() {
   // Profiles & session
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(true);
-  const [activeProfile, setActiveProfile] = useState<ProfileSummary | null>(null); // null = guest
+  const [activeProfile, setActiveProfile] = useState<ProfileSummary | null>(saved.activeProfile ?? null); // null = guest
   const [wasGuestClosed, setWasGuestClosed] = useState(false);
 
   // Active scan state (strictly in memory — photos never saved)
-  const [category, setCategory] = useState<ProductCategory>(ProductCategory.PESTICIDE);
-  const [cropHint, setCropHint] = useState('');
+  const [category, setCategory] = useState<ProductCategory>(saved.category ?? ProductCategory.PESTICIDE);
+  const [cropHint, setCropHint] = useState<string>(saved.cropHint ?? '');
   const [frontSide, setFrontSide] = useState<SideUploadState>(createEmptySideState);
   const [backSide, setBackSide] = useState<SideUploadState>(createEmptySideState);
-  const [scanResult, setScanResult] = useState<LabelScanResult | null>(null);
+  const [scanResult, setScanResult] = useState<LabelScanResult | null>(saved.scanResult ?? null);
   const [thumbnails, setThumbnails] = useState<
     Record<string, { dataUrl: string; width: number; height: number }>
   >({});
-  const [scanSource, setScanSource] = useState<string | null>(null);
-  const [qaHistory, setQaHistory] = useState<QAResponse[]>([]);
-  const [pdfDownloadedForScan, setPdfDownloadedForScan] = useState(false);
+  const [scanSource, setScanSource] = useState<string | null>(saved.scanSource ?? null);
+  const [qaHistory, setQaHistory] = useState<QAResponse[]>(saved.qaHistory ?? []);
+  const [pdfDownloadedForScan, setPdfDownloadedForScan] = useState<boolean>(saved.pdfDownloadedForScan ?? false);
 
   // Diagnostics & History
   const [diagnostic, setDiagnostic] = useState<OCRDiagnostic | null>(null);
@@ -125,6 +128,10 @@ export function App() {
   activeScanIdRef.current = scanResult?.scan_id ?? null;
 
   const profileHeaderId = activeProfile ? activeProfile.profile_id : 'guest';
+
+  useEffect(() => {
+    writeSession({ gate, route, activeProfile, category, cropHint, scanResult, scanSource, qaHistory, pdfDownloadedForScan });
+  }, [gate, route, activeProfile, category, cropHint, scanResult, scanSource, qaHistory, pdfDownloadedForScan]);
 
   // Apply root text scale (100% / 115% / 130%)
   useEffect(() => {
@@ -202,6 +209,13 @@ export function App() {
       };
     }
   }, [loadProfiles, loadDiagnostics]);
+
+  // After a refresh, reload the signed-in profile's history.
+  useEffect(() => {
+    if (saved.gate === 'app' && saved.activeProfile) {
+      void loadHistory(saved.activeProfile, { q: '', category: 'all', date: '' });
+    }
+  }, []);
 
   const handleLanguageChange = (nextLang: DisplayLanguage) => {
     setLanguageCode(nextLang);
