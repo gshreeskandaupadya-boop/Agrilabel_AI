@@ -6,14 +6,12 @@ import {
   MANDATORY_SAFETY_BANNER,
   MIXING_DISCLAIMER,
   ProductCategory,
-  READ_OK_DISCLAIMER,
   VERBATIM_DOSE_WARNING,
   coreFieldsForCategory,
   defaultActionForStatus,
 } from '../../shared/types';
-import { getPhrase, getReviewStatusNote } from '../../shared/phrases';
 import { EvidenceClipResult } from './evidenceClips';
-import { friendlyStatus, isSyntheticScan, sourceSideLabel } from './resultPresentation';
+import { fieldLocationText, friendlyStatus, isSyntheticScan, sourceSideLabel } from './resultPresentation';
 import { renderLocalizedReportPdf } from './reportPdfCanvas';
 
 function pdfSafeText(input: string): string {
@@ -34,7 +32,7 @@ const PDF_GROUPS: Array<{ title: string; fields: string[] }> = [
   },
   {
     title: 'Use on the crop',
-    fields: ['dose_instruction', 'crops_printed', 'application_method', 'waiting_period'],
+    fields: ['dose_instruction', 'application_method', 'waiting_period'],
   },
   {
     title: 'Storage and disposal',
@@ -42,13 +40,15 @@ const PDF_GROUPS: Array<{ title: string; fields: string[] }> = [
   },
   {
     title: 'About the product',
-    fields: ['active_ingredient', 'composition', 'concentration', 'npk_grade', 'product_identifier', 'manufacturer', 'guarantor', 'expiry_date'],
+    fields: ['active_ingredient', 'composition', 'concentration', 'npk_grade', 'product_identifier', 'manufacturer', 'guarantor', 'expiry_date', 'net_weight', 'pack_size'],
   },
 ];
 
 export function exportPdfBlob(
   scan: LabelScanResult,
-  clips: Record<string, EvidenceClipResult> = {}
+  // Kept for call-site compatibility; the PDF no longer embeds label image
+  // crops. Locations are printed as text instead (see fieldLocationText).
+  _clips: Record<string, EvidenceClipResult> = {}
 ): Blob {
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageW = 595.28;
@@ -60,7 +60,7 @@ export function exportPdfBlob(
   const footerTop = pageH - 42;
   const contentTop = headerBandH + hazardH + 16;
 
-  // 3-column table widths matching sample_report.pdf
+  // 3-column table widths for the printed report layout
   const colFieldW = 112;
   const colStatusW = 120;
   const colValueW = contentW - colFieldW - colStatusW;
@@ -155,32 +155,30 @@ export function exportPdfBlob(
   doc.text(pdfSafeText(`${fertilizer ? 'Fertilizer' : 'Pesticide'}  |  Scanned ${scanDate}  |  ${pagesLabel}`), margin, y + 6);
   y += 16;
 
-  // "Check these on the bottle" amber summary box
-  const checkItems = Object.values(scan.fields).filter((f) =>
-    [FieldStatus.CONFLICT, FieldStatus.UNREADABLE, FieldStatus.AMBIGUOUS, FieldStatus.NOT_DETECTED].includes(f.status)
-  );
-  if (checkItems.length > 0) {
-    const lines: string[] = [];
-    for (const item of checkItems) {
-      const label = pdfSafeText(item.field_name.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()));
-      lines.push(`- ${label}: ${pdfSafeText(friendlyStatus(item.status))}`);
-    }
-    const maxCheckLines = lines.slice(0, 10);
-    if (lines.length > 10) maxCheckLines.push(`...and ${lines.length - 10} more items.`);
-    const boxH = 26 + maxCheckLines.length * 12;
+  // Missing items: one short list (dose and other rows still show their
+  // own status below; this line only names what the scan did not find).
+  const missingNames = PDF_GROUPS.flatMap((g) => g.fields).filter((fname) => {
+    if (fertilizer && (fname === 'active_ingredient' || fname === 'waiting_period' || fname === 'do_not_mix')) return false;
+    if (fname === 'npk_grade') return false;
+    const st = scan.fields[fname]?.status;
+    return !st || st === FieldStatus.NOT_DETECTED;
+  });
+  if (missingNames.length > 0) {
+    const labels = missingNames.map((fname) =>
+      pdfSafeText(fname.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()))
+    );
+    const line = pdfSafeText(`Not found by scan: ${labels.join(', ')}. Check the bottle.`);
+    const wrapped = doc.splitTextToSize(line, contentW - 20) as string[];
+    const boxH = 14 + wrapped.length * 12;
     ensureSpace(boxH + 10);
     doc.setFillColor(255, 244, 214);
     doc.setDrawColor(212, 154, 0);
     doc.setLineWidth(1);
     doc.roundedRect(margin, y, contentW, boxH, 5, 5, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.setTextColor(138, 75, 0);
-    doc.text(`Check ${checkItems.length} ${checkItems.length === 1 ? 'item' : 'items'} on the bottle`, margin + 10, y + 15);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(16, 34, 26);
-    doc.text(maxCheckLines, margin + 10, y + 29);
+    doc.setFontSize(9);
+    doc.setTextColor(138, 75, 0);
+    doc.text(wrapped, margin + 10, y + 15);
     y += boxH + 12;
   }
 
@@ -189,7 +187,10 @@ export function exportPdfBlob(
     const f = scan.fields[fname];
     if (f?.status === FieldStatus.NOT_APPLICABLE) return false;
     if (fertilizer && (fname === 'active_ingredient' || fname === 'waiting_period' || fname === 'do_not_mix')) return false;
-    if (!fertilizer && fname === 'npk_grade') return false;
+    if (fname === 'npk_grade') {
+      // Shown only when a grade was actually printed and read; never calculated.
+      return Boolean(f && (f.status === FieldStatus.READ_OK || f.status === FieldStatus.CONFLICT || (f.status === FieldStatus.AMBIGUOUS && f.candidate_values.length > 0)));
+    }
     if (!f) {
       return (coreFieldsForCategory(scan.product_category) as readonly string[]).includes(fname);
     }
@@ -240,14 +241,7 @@ export function exportPdfBlob(
         fname.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase())
       );
 
-      // Build value text & optional clip
-      const clip = !synthetic && !isConflict ? clips[fname] : undefined;
-      const hasClip = Boolean(clip && clip.dataUrl.startsWith('data:image/'));
-      const clipTargetW = colValueW - 14;
-      const clipTargetH = hasClip
-        ? Math.min(54, Math.max(20, Math.round((clip!.height / Math.max(1, clip!.width)) * clipTargetW)))
-        : 0;
-
+      // Build value text (no label image crops in the PDF).
       const valueStr = field?.value
         ? pdfSafeText(field.value)
         : status === FieldStatus.CONFLICT
@@ -272,7 +266,7 @@ export function exportPdfBlob(
       const safeValLines = valLines.slice(0, 38);
 
       const quoteLines =
-        !hasClip && quoteStr && quoteStr !== `"${valueStr}"`
+        fname !== 'dose_instruction' && quoteStr && quoteStr !== `"${valueStr}"`
           ? (doc.splitTextToSize(quoteStr, colValueW - 14) as string[]).slice(0, 8)
           : [];
       const extraLines = extraRule
@@ -284,7 +278,7 @@ export function exportPdfBlob(
       const candH = candRows > 0 ? candRows * 46 + 4 : 0;
 
       const statusText = pdfSafeText(friendlyStatus(status));
-      const sourceText = pdfSafeText(sourceSideLabel(scan, field?.source_image_id, field?.source_page));
+      const sourceText = pdfSafeText(fieldLocationText(scan, field ?? null, 'en'));
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
       const statusLines = doc.splitTextToSize(statusText, colStatusW - 12) as string[];
@@ -295,7 +289,6 @@ export function exportPdfBlob(
       const valueColH =
         10 +
         safeValLines.length * 10.5 +
-        (hasClip ? clipTargetH + 6 : 0) +
         (quoteLines.length ? quoteLines.length * 9.5 + 4 : 0) +
         (extraLines.length ? extraLines.length * 9.5 + 4 : 0) +
         candH;
@@ -338,14 +331,7 @@ export function exportPdfBlob(
       doc.text(safeValLines, margin + colFieldW + 7, vy);
       vy += safeValLines.length * 10.5;
 
-      if (hasClip && clip) {
-        try {
-          doc.addImage(clip.dataUrl, 'PNG', margin + colFieldW + 7, vy, clipTargetW, clipTargetH);
-          vy += clipTargetH + 5;
-        } catch {
-          // Skip invalid clip safely
-        }
-      } else if (quoteLines.length) {
+      if (quoteLines.length) {
         doc.setFont('helvetica', 'italic');
         doc.setFontSize(7.5);
         doc.setTextColor(77, 94, 85);
@@ -402,19 +388,6 @@ export function exportPdfBlob(
     }
     y += 12;
   }
-
-  // Disclaimer note at end
-  ensureSpace(34);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(77, 94, 85);
-  const tailNote = doc.splitTextToSize(
-    pdfSafeText(
-      `Read-from-label meaning: ${READ_OK_DISCLAIMER} ${getReviewStatusNote(scan.language || 'en')}`
-    ),
-    contentW
-  ) as string[];
-  doc.text(tailNote, margin, y + 10);
 
   // Stamp header + hazard banner + footer on every page with accurate Page n of N
   const totalPages = doc.getNumberOfPages();

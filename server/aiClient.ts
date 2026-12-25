@@ -1,27 +1,25 @@
 import { createHash } from 'node:crypto';
-import OpenAI from 'openai';
 
+// Gemini is the only cloud provider. AI_PROVIDER=none disables cloud
+// reading entirely (local OCR/text fallback stays available).
 export function aiConfig() {
-  const geminiKey=(process.env.GEMINI_API_KEY?.trim()||process.env.GOOGLE_API_KEY?.trim()||'');
-  const openaiKey=process.env.OPENAI_API_KEY?.trim()??'';
+  const key=(process.env.GEMINI_API_KEY?.trim()||process.env.GOOGLE_API_KEY?.trim()||'');
   const requested=(process.env.AI_PROVIDER??'').trim().toLowerCase();
-  const provider=requested|| (geminiKey?'gemini':openaiKey?'openai':'gemini');
-  const key=provider==='gemini'?geminiKey:provider==='openai'?openaiKey:'';
-  const model=provider==='openai'?process.env.OPENAI_MODEL?.trim()||'gpt-6.1-terra':process.env.GEMINI_MODEL?.trim()||'gemini-3.1-flash-lite';
-  return {enabled:Boolean(key)&&['gemini','openai'].includes(provider),provider,model,key};
+  const model=process.env.GEMINI_MODEL?.trim()||'gemini-3.1-flash-lite';
+  return {enabled:Boolean(key)&&requested!=='none',provider:'gemini',model,key};
 }
 export function aiStatus() {
   const {enabled,provider}=aiConfig();
   return {enabled,configured:enabled,provider,mode:enabled?'hybrid':'offline'};
 }
-export function providerLabel(provider=aiConfig().provider) {
-  return provider==='gemini'?'Gemini':provider==='openai'?'OpenAI':'Cloud AI';
+export function providerLabel() {
+  return 'Gemini';
 }
 class GeminiRequestError extends Error {
   constructor(public status:number,public code:string,public reason:string,public quotaKind:'billing'|'rate'|'zero'|'unknown'='unknown'){super(code);}
 }
 export function publicAIError(error: unknown): string {
-  const cfg=aiConfig(),label=providerLabel(cfg.provider),key=cfg.provider==='gemini'?'GEMINI_API_KEY':'OPENAI_API_KEY';
+  const cfg=aiConfig(),label=providerLabel(),key='GEMINI_API_KEY';
   const e=error as {status?:number;code?:string;reason?:string;name?:string;quotaKind?:string};
   const code=e?.code??'';
   if(e?.status===401||e?.reason==='API_KEY_INVALID'||e?.reason==='API_KEY_EXPIRED') return label+' API key rejected. Check '+key+' and restart.';
@@ -78,11 +76,7 @@ async function requestGemini(instructions:string,input:AIInput,schema:Record<str
 export const requestAI:AIRequester=async(instructions,input,name,schema,maxTokens)=>{
   const config=aiConfig();
   if(!config.enabled) throw new Error('disabled');
-  if(config.provider==='gemini')return requestGemini(instructions,input,schema,maxTokens,config);
-  const client=new OpenAI({apiKey:config.key,timeout:60000,maxRetries:0});
-  const response=await client.responses.create({model:config.model,instructions,input,text:{format:{type:'json_schema',name,strict:true,schema}},max_output_tokens:maxTokens,store:false});
-  if(response.status!=='completed'||!response.output_text)throw new Error('incomplete');
-  return JSON.parse(response.output_text);
+  return requestGemini(instructions,input,schema,maxTokens,config);
 };
 /**
  * Real server-side connection check, cached for ~5 minutes so the status
@@ -99,7 +93,7 @@ function aiFingerprint(config: ReturnType<typeof aiConfig>): string {
 }
 
 async function runAIConnectionCheck(request: AIRequester): Promise<{ ok: boolean; message: string }> {
-  const config = aiConfig(), label = providerLabel(config.provider);
+  const config = aiConfig(), label = providerLabel();
   if (!config.enabled) return { ok: false, message: 'Cloud reading is not set up on the server.' };
   try {
     const data = await request('Return the JSON object with ok=true.', 'Connection test.', 'connection_test', { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false }, 64);

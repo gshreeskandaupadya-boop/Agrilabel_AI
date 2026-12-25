@@ -5,6 +5,9 @@ import { HazardIcon, LockIcon, LogoMark } from './Icons';
 import { PinInput } from './PinInput';
 import { isValidEmail, isValidIndianPhone, normalizeEmail, normalizeIndianPhone } from '../../shared/contact';
 import { SafetyBanner } from './SafetyBanner';
+import { RecoverPinScreen } from './RecoverPinScreen';
+import { SecurityQuestionsFields, SecurityQuestionEntry, defaultSecurityQuestionEntries } from './SecurityQuestionsFields';
+import { validateSecurityQuestionInputs } from '../../shared/securityQuestions';
 
 const LANG_OPTIONS: Array<{ code: DisplayLanguage; label: string }> = [
   { code: 'en', label: 'English' },
@@ -66,6 +69,7 @@ export const LoginScreen: React.FC<{
   onAdminSignedIn: (admin: { username: string; role: string }) => void;
 }> = ({ languageCode, onSignedIn, onGuest, onGoCreate, onAdminSignedIn }) => {
   const p = (k: string) => getPhrase(k, languageCode);
+  const [recovering, setRecovering] = useState(false);
   // Private sign-in: name + PIN only. The last-used name is remembered on
   // this device only (localStorage), never sent anywhere else.
   const [name, setName] = useState<string>(() => {
@@ -158,6 +162,10 @@ export const LoginScreen: React.FC<{
     }
   };
 
+
+  if (recovering) {
+    return <RecoverPinScreen languageCode={languageCode} onBack={() => setRecovering(false)} />;
+  }
   return (
     <div className="gate-shell">
       <SafetyBanner languageCode={languageCode} />
@@ -228,9 +236,11 @@ export const LoginScreen: React.FC<{
               <span>{submitting ? p('login_signing_in') : p('login_sign_in')}</span>
             </button>
 
-            {errorMsg && (
-              <small style={{ marginTop: '0.5rem' }}>{p('login_forgot_pin')}</small>
-            )}
+            <div className="center-text" style={{ marginTop: '0.5rem' }}>
+              <button type="button" className="link-btn" onClick={() => setRecovering(true)}>
+                {p('login_forgot_pin')}
+              </button>
+            </div>
           </form>
 
           <div className="btn-stack" style={{ marginTop: '0.85rem' }}>
@@ -319,12 +329,14 @@ export const CreateProfileScreen: React.FC<{
   const [lang, setLang] = useState<DisplayLanguage>(languageCode);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [securityQuestions, setSecurityQuestions] = useState<SecurityQuestionEntry[]>(defaultSecurityQuestionEntries());
 
   const validName = name.trim().length >= 1 && name.trim().length <= 40;
   const validEmail = isValidEmail(email);
   const validPhone = isValidIndianPhone(phone);
   const pinsMatch = /^\d{4}$/.test(pin) && pin === confirmPin;
-  const canSubmit = validName && validEmail && validPhone && pinsMatch && !submitting;
+  const sqValid = validateSecurityQuestionInputs(securityQuestions).ok;
+  const canSubmit = validName && validEmail && validPhone && pinsMatch && sqValid && !submitting;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -335,7 +347,7 @@ export const CreateProfileScreen: React.FC<{
       const resp = await fetch('/api/profiles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), email: normalizeEmail(email), phone: normalizeIndianPhone(phone) ?? '', pin, language: lang }),
+        body: JSON.stringify({ name: name.trim(), email: normalizeEmail(email), phone: normalizeIndianPhone(phone) ?? '', pin, language: lang, security_questions: securityQuestions }),
       });
       const data = await resp.json();
       if (!resp.ok) {
@@ -346,6 +358,8 @@ export const CreateProfileScreen: React.FC<{
             ? p('profile_email_invalid')
             : data.code === 'invalid_phone'
             ? p('profile_phone_invalid')
+            : data.code === 'invalid_security_questions' || data.code === 'invalid_security_answer' || data.code === 'invalid_security_hint' || data.code === 'hint_contains_answer'
+            ? p('sq_invalid')
             : data.code === 'rate_limited'
             ? p('login_rate_limited')
             : data.error || p('login_could_not_create')
@@ -423,7 +437,18 @@ export const CreateProfileScreen: React.FC<{
             </div>
           )}
 
-          <small style={{ marginTop: '0.5rem' }}>{p('profile_contact_why_note')}</small>
+          <SecurityQuestionsFields
+            languageCode={languageCode}
+            value={securityQuestions}
+            onChange={setSecurityQuestions}
+            idPrefix="create-sq"
+          />
+          {!sqValid && (
+            <div className="err-inline" role="alert">
+              <HazardIcon size={16} />
+              <span>{p('sq_invalid')}</span>
+            </div>
+          )}
 
           <label className="field-label" htmlFor="new-pin-0">
             {p('create_profile_pin')}

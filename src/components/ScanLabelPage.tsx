@@ -100,7 +100,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
   // scan button tells the user photos are sent for reading help.
   const [aiConfig, setAiConfig] = useState<{ enabled: boolean; configured?: boolean; provider: string } | null>(null);
   const aiConfigured = Boolean(aiConfig?.configured ?? aiConfig?.enabled);
-  const aiProviderName = aiConfig?.provider === 'openai' ? 'OpenAI' : 'Google Gemini';
+  const aiProviderName = 'Google Gemini';
   const [isReading, setIsReading] = useState(false);
   const [readingStep, setReadingStep] = useState(0); // 0..3
   const [scanError, setScanError] = useState<string | null>(null);

@@ -27,16 +27,3 @@ export function getPhrase(key: string, language: string = 'en'): string {
   return key;
 }
 
-export function getReviewStatusNote(language: string = 'en'): string {
-  const pack = PHRASE_BANK.languages[language];
-  if (!pack) {
-    return `Phrase templates for '${language}' are unavailable; using English fallback.`;
-  }
-  if (pack.review_status === 'REVIEWED_APPROVED' && pack.reviewer) {
-    return `${pack.language_name} phrase templates reviewed by ${pack.reviewer}.`;
-  }
-  return (
-    `Limitation: ${pack.language_name} UI templates are currently marked ` +
-    `'${pack.review_status}' and require native-speaker verification.`
-  );
-}

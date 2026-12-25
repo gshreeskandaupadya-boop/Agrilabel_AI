@@ -5,10 +5,11 @@ import type {LoadedPageImage} from './imageQuality.js';
 import {associateQuotationToBoxes} from './evidence.js';
 import {makeField} from './extraction.js';
 import {validateFieldStatus,detectFrontBackConflicts} from './validation.js';
+import {computeFieldLocation} from './pipeline.js';
 import {aiConfig,publicAIError,requestAI} from './aiClient.js';
 import type {AIInput,AIRequester} from './aiClient.js';
 
-export const VISION_FIELDS=['product_name','product_identifier','product_type','npk_grade','active_ingredient','composition','concentration','manufacturer','guarantor','expiry_date','crops_printed','dose_instruction','application_method','waiting_period','protective_equipment','precautions','first_aid','do_not_mix','tank_mixing','toxicity_warning','storage_instruction','disposal_instruction'] as const;
+export const VISION_FIELDS=['product_name','product_identifier','product_type','npk_grade','active_ingredient','composition','concentration','manufacturer','guarantor','expiry_date','net_weight','pack_size','crops_printed','dose_instruction','application_method','waiting_period','protective_equipment','precautions','first_aid','do_not_mix','tank_mixing','toxicity_warning','storage_instruction','disposal_instruction'] as const;
 const schema={type:'object',properties:{fields:{type:'array',items:{type:'object',properties:{field:{type:'string',enum:VISION_FIELDS},source_id:{type:'string'},quote:{type:'string'}},required:['field','source_id','quote'],additionalProperties:false}}},required:['fields'],additionalProperties:false};
 const normalize=(v:string)=>v.replace(/\s+/g,' ').trim();
 const equals=(a:string,b:string)=>normalize(a).toLowerCase()===normalize(b).toLowerCase();
@@ -60,6 +61,29 @@ export function mergeVision(report:LabelScanResult,ocr:OCRScanResult,result:unkn
       if(prior.some(c=>equals(c.value,value)))continue;
       const fallback:ExtractedField=makeField({field_name:p.field,status:FieldStatus.AMBIGUOUS,value:null,source_image_id:source.source_id,source_page:source.page,candidate_values:[...prior,candidate],validation_notes:[...(current?.validation_notes??[]),'Unverified AI suggestion — confirm on the original label. Not used as a Q&A fact.']});
       fields[p.field]=fallback;review++;
+    }
+  }
+  // Locations stay coordinate-computed (never from the vision model).
+  const locationPages = ocr.sources.map((s) => ({
+    source_id: s.source_id,
+    page: s.page,
+    text: s.raw_text || s.embedded_pdf_text || '',
+    words: s.words,
+    embeddedWords: s.embedded_pdf_words,
+  }));
+  const locationImages = ocr.sources.map((s) => ({
+    image_id: s.source_id,
+    filename: s.filename,
+    side: s.side,
+    page: s.page,
+    width: s.original_width,
+    height: s.original_height,
+    quality_report: s.quality,
+  }));
+  for (const field of Object.values(fields)) {
+    if (!field.location) {
+      const location = computeFieldLocation(field, locationPages, locationImages);
+      if (location) field.location = location;
     }
   }
   return {fields,added,matched,review};

@@ -2,7 +2,7 @@ import { getPhrase } from '../../shared/phrases.js';
 import { DisplayLanguage, FieldStatus, LabelScanResult } from '../../shared/types.js';
 
 /**
- * Exact UI status labels required by AgriLabel_UI_Design/UIUX_SPEC.md.
+ * Exact UI status labels required by the UI specification.
  * Never uses green status badges or words like "verified" / "safe".
  */
 export function friendlyStatus(status: FieldStatus): string {
@@ -85,6 +85,58 @@ export function sourceSideLabel(
   return scan.source_images.filter((s) => s.side === match.side).length > 1
     ? `${sideName}${pageSuffix(match.page)}`
     : sideName;
+}
+
+/**
+ * Human-readable printed location for a field value, e.g.
+ * "Page 2, right column, under PRECAUTIONS" or "Page 1, bottom, next to
+ * Net weight". Uses the server-computed location when present; for old
+ * saved scans it derives page/column/vertical from the stored evidence
+ * boxes and never invents a heading. Falls back to the page alone, then
+ * to the side label, when coordinates are unavailable.
+ */
+export function fieldLocationText(
+  scan: LabelScanResult,
+  field: import('../../shared/types').ExtractedField | null | undefined,
+  languageCode: DisplayLanguage = 'en'
+): string {
+  const p = (k: string) => getPhrase(k, languageCode);
+  const fillPage = (page: number) => p('loc_page_template').replace('{page}', String(page));
+  if (!field) return p('common_label');
+  const loc = field.location;
+  const boxes = field.bounding_boxes ?? [];
+  const page = loc?.page ?? field.source_page ?? boxes[0]?.page ?? null;
+  if (!page) return sourceSideLabel(scan, field.source_image_id, field.source_page, languageCode);
+
+  let column = loc?.column;
+  let vertical = loc?.vertical;
+  if ((!column || !vertical) && boxes.length) {
+    const box = boxes[0];
+    const dims = scan.source_images.find((s) => s.image_id === box.image_id && s.page === box.page);
+    if (dims && dims.width > 0 && dims.height > 0) {
+      const cx = (Math.min(...boxes.map((b) => b.x)) + Math.max(...boxes.map((b) => b.x + b.width))) / 2;
+      const cy = (Math.min(...boxes.map((b) => b.y)) + Math.max(...boxes.map((b) => b.y + b.height))) / 2;
+      if (!column) column = cx / dims.width < 0.38 ? 'left' : cx / dims.width > 0.62 ? 'right' : 'center';
+      if (!vertical) vertical = cy / dims.height < 0.34 ? 'top' : cy / dims.height > 0.66 ? 'bottom' : 'middle';
+    }
+  }
+
+  const parts: string[] = [fillPage(page)];
+  const columnText = column === 'left' ? p('loc_left_column') : column === 'right' ? p('loc_right_column') : column === 'center' ? p('loc_center_column') : null;
+  const verticalText = vertical === 'top' ? p('loc_top') : vertical === 'bottom' ? p('loc_bottom') : vertical === 'middle' ? p('loc_middle') : null;
+  if (loc?.heading) {
+    if (loc.relation === 'next_to') {
+      if (verticalText) parts.push(verticalText);
+      parts.push(p('loc_next_to_template').replace('{heading}', loc.heading));
+    } else {
+      if (columnText) parts.push(columnText);
+      parts.push(p('loc_under_template').replace('{heading}', loc.heading));
+    }
+  } else {
+    if (columnText) parts.push(columnText);
+    if (verticalText) parts.push(verticalText);
+  }
+  return parts.join(', ');
 }
 
 export function formatShortDate(iso: string | null | undefined): string {

@@ -12,8 +12,8 @@ Printed labels are dense, technical and sometimes difficult to read. A misread s
 ## 4. Objectives, users, inputs and outputs
 Input: front/back photos or PDF and label OCR languages. Output: structured fields, quotation, status and optional word-level evidence. Constraints: local CPU, ₹0 paid services, missing/uncertain fields explicit, never calculate doses.
 
-## 5. OpenAI tools, models, or APIs used in the application
-Original specification proposes OpenAI vision, text and TTS APIs. **None are integrated at runtime.** The current substitute is local Tesseract OCR plus Python rules; faculty approval for this substitution is pending. Arena coding agent assisted development; team should accurately disclose all tools they personally used. See feature_comparison.csv.
+## 5. Cloud AI tools, models, or APIs used in the application
+Original specification proposes cloud vision, text and TTS APIs. **None are integrated at runtime.** The current substitute is local Tesseract OCR plus Python rules; faculty approval for this substitution is pending. Arena coding agent assisted development; team should accurately disclose all tools they personally used. See feature_comparison.csv.
 
 ## 6. Proposed system architecture and workflow
 Insert `architecture.svg` for the **actual** local workflow. If discussing the initial proposal, use `proposed_openai_architecture.svg` with its NOT IMPLEMENTED label.
@@ -28,4 +28,4 @@ Use the actual labeled **synthetic educational sample** in the app. This demo us
 Use the current summary in `results_summary.md` and actual `outputs/pytest_results.txt`. Passing unit tests are not accuracy measurements. Real-label evaluation, live OCR in this environment, browser and camera testing remain pending. [Insert genuine screenshots.]
 
 ## 10. Limitations, future scope and conclusion
-Native-speaker review, real-label testing, complex/curved labels, dynamic translation and regional voice remain future work. Confirm the OpenAI substitution with faculty. This is a prototype, not an agricultural safety certificate.
+Native-speaker review, real-label testing, complex/curved labels, dynamic translation and regional voice remain future work. Confirm the cloud-API substitution with faculty. This is a prototype, not an agricultural safety certificate.

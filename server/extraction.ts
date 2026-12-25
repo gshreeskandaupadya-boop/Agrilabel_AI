@@ -165,6 +165,8 @@ const SUPPLEMENTARY_PATTERNS: Record<string, RegExp> = {
   toxicity_warning: /(?:toxicity(?:\s+class)?|signal\s+word|warning|danger|poison)\s*[:\-]?\s*(.+)/i,
   precautions: /(?:safety\s+precautions|precautions?)\s*[:\-]\s*(.+)/i,
   disposal_instruction: /(?:container\s+disposal|disposal(?:\s+instructions?)?)\s*[:\-]\s*(.+)/i,
+  net_weight: /(?:net\s*(?:weight|wt\.?|mass))\s*[:\-]?\s*(\d+(?:[.,]\d+)?\s*(?:kg|g|mg|t|tonnes?|lbs?|oz)\.?)/i,
+  pack_size: /(?:pack\s*size|package\s*size|net\s*contents|contents|volume)\s*[:\-]?\s*(\d+(?:[.,]\d+)?\s*(?:litres?|liters?|ml|cl|l|kg|g|mg|t|tonnes?|lbs?|oz|packets?|bags?)\.?)/i,
 };
 
 export const AGRI_HEURISTIC_TERMS: readonly string[] = [
@@ -577,6 +579,20 @@ export function extractSupplementaryDetails(
         candidate_values: candidates,
         validation_notes: ['Multiple printed candidates were detected; no value was selected.'],
       });
+    }
+  }
+
+  // "Net weight" heading with the amount printed on the next line, and a
+  // standalone pack amount printed directly above that heading (Safe K:
+  // "5 litres" above "Net weight / 7.28kg"). Values stay exactly as printed.
+  const amountLine = /^\d+(?:[.,]\d+)?\s*(?:kg|g|mg|t|tonnes?|lbs?|oz|litres?|liters?|ml|cl|l)\.?$/i;
+  const netWeightHeader = lines.findIndex((line) => /^net\s*(?:weight|wt\.?|mass)\s*[:\-–]?\s*$/i.test(line));
+  if (netWeightHeader >= 0 && lines[netWeightHeader + 1] && amountLine.test(lines[netWeightHeader + 1].trim())) {
+    const value = lines[netWeightHeader + 1].trim();
+    extras.net_weight = makeField({ field_name: 'net_weight', status: FieldStatus.READ_OK, value, source_quotation: value, source_image_id: imageId, source_page: page });
+    const previous = lines[netWeightHeader - 1]?.trim();
+    if (previous && amountLine.test(previous)) {
+      extras.pack_size = makeField({ field_name: 'pack_size', status: FieldStatus.READ_OK, value: previous, source_quotation: previous, source_image_id: imageId, source_page: page, validation_notes: ['Standalone printed amount directly above the net-weight heading.'] });
     }
   }
 

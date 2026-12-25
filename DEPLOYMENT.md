@@ -29,7 +29,6 @@ Defined in `render.yaml`. Variables marked `sync: false` must be entered in the 
 | `AI_PROVIDER` | Blueprint default `none` | Offline/local OCR mode by default. Change only if you also set the provider key below. |
 | `JWT_EXPIRES` | No | Optional; code default `24h`. |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | Only if `AI_PROVIDER=gemini` | Model code default: `gemini-3.1-flash-lite`. |
-| `OPENAI_API_KEY` / `OPENAI_MODEL` | Only if `AI_PROVIDER=openai` | Model code default: `gpt-6.1-terra`. |
 | `PORT` | Auto | Render sets this automatically. |
 
 ### Vercel (frontend)

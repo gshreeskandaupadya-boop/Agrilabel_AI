@@ -9,7 +9,7 @@ test.after(async () => {
 });
 import {reportFromOcr} from '../server/pipeline.js';
 import {assistScan,mergeVision} from '../server/hybridVision.js';
-import {answerWithAI} from '../server/openaiQa.js';
+import {answerWithAI} from '../server/geminiQa.js';
 import {testAI,aiConfig} from '../server/aiClient.js';
 import {FieldStatus,ProductCategory} from '../shared/types.js';
 
@@ -36,7 +36,6 @@ test('Gemini REST transport against mock GenerateContent server: images, grounde
   await new Promise<void>(resolve=>mock.listen(0,'127.0.0.1',resolve));
   try{
     const address=mock.address();assert.ok(address&&typeof address!=='string');
-    process.env.OPENAI_API_KEY='old-openai-key-must-not-be-used';
     process.env.GEMINI_API_KEY='test-only-not-a-real-key';
     process.env.AGRI_TEST_GEMINI_BASE_URL='http://127.0.0.1:'+address.port+'/v1beta';
     process.env.NODE_ENV='test';
@@ -88,7 +87,7 @@ test('Gemini REST transport against mock GenerateContent server: images, grounde
     process.env.AI_PROVIDER='none';
     assert.equal(aiConfig().enabled,false);
   }finally{
-    for(const key of ['OPENAI_API_KEY','GEMINI_API_KEY','GOOGLE_API_KEY','GEMINI_MODEL','AGRI_TEST_GEMINI_BASE_URL','NODE_ENV','AI_PROVIDER']){if(originalEnv[key]===undefined)delete process.env[key];else process.env[key]=originalEnv[key];}
+    for(const key of ['GEMINI_API_KEY','GOOGLE_API_KEY','GEMINI_MODEL','AGRI_TEST_GEMINI_BASE_URL','NODE_ENV','AI_PROVIDER']){if(originalEnv[key]===undefined)delete process.env[key];else process.env[key]=originalEnv[key];}
     await new Promise<void>(resolve=>mock.close(()=>resolve()));
   }
 });

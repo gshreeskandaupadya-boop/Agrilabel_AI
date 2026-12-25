@@ -167,7 +167,7 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
                     <small>
                       {p('ask_ai_local_fallback_template').replace(
                         '{provider}',
-                        item.ai_provider === 'openai' ? 'OpenAI' : 'Gemini'
+                        item.ai_provider === 'gemini' ? 'Gemini' : p('ai_cloud_name')
                       )}
                     </small>
                   )}

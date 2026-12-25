@@ -52,4 +52,4 @@ Statuses: NOT_STARTED, IN_PROGRESS, IMPLEMENTED, VERIFIED, BLOCKED. VERIFIED mea
 | UI contrast and toolbar fixes | MVP | IN_PROGRESS | ui/styles.py, .streamlit/config.toml | AppTest launch/navigation | No visual browser verification |
 | Private session history | MVP | VERIFIED | ui/session.py, database/ | AppTest and SQLite tests | Temporary session only; no cross-session history |
 | Academic/presentation materials | MVP | IMPLEMENTED | docs/presentation/, guideline_compliance.md | manual source review | Faculty approval pending; screenshots and real testing pending |
-| OpenAI runtime integration | MVP | NOT_STARTED | none | code inspection | Not integrated; substitution requires faculty approval |
+| Cloud AI runtime integration | MVP | NOT_STARTED | none | code inspection | Not integrated in the Python app; substitution requires faculty approval |

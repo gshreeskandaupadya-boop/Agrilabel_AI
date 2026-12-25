@@ -1065,7 +1065,7 @@ def render_about_page(
     st.write(
         "AgriLabel AI is a strictly ₹0, offline-first agricultural label reading assistant. "
         "It uses local Tesseract OCR, deterministic regex/keyword extraction, and rule-based "
-        "validation. It does not call OpenAI or any paid cloud API (`AI_PROVIDER=none`)."
+        "validation. It does not call any paid cloud API (`AI_PROVIDER=none`)."
     )
     st.info(
         "READ_OK means text matched scanned OCR text — it does NOT mean the physical label, "
