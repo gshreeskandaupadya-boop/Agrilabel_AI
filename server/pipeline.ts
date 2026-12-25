@@ -37,6 +37,146 @@ export interface TextPage {
   embeddedWords?: OCRWord[];
 }
 
+interface WordLine {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  bottom: number;
+}
+
+function groupWordLines(words: readonly OCRWord[]): WordLine[] {
+  const sorted = [...words].sort((a, b) => a.y + a.height / 2 - (b.y + b.height / 2) || a.x - b.x);
+  const lines: Array<{ words: OCRWord[]; anchorCenterY: number }> = [];
+  for (const word of sorted) {
+    const centerY = word.y + word.height / 2;
+    // Anchor each cluster on its first word's centre so neighbouring
+    // printed lines never chain-merge into one.
+    const line = lines.find((l) => Math.abs(l.anchorCenterY - centerY) <= Math.max(6, word.height * 0.55));
+    if (line) {
+      line.words.push(word);
+    } else {
+      lines.push({ words: [word], anchorCenterY: centerY });
+    }
+  }
+  const segments: WordLine[] = [];
+  for (const line of lines) {
+    const ws = [...line.words].sort((a, b) => a.x - b.x);
+    // Split the row at column gaps so a left-column heading is not merged
+    // with unrelated right-column text on the same printed row.
+    const maxHeight = Math.max(...ws.map((w) => w.height), 1);
+    const gapLimit = Math.max(18, maxHeight * 0.9);
+    let current: OCRWord[] = [];
+    const flush = () => {
+      if (!current.length) return;
+      const x = Math.min(...current.map((w) => w.x));
+      const y = Math.min(...current.map((w) => w.y));
+      const right = Math.max(...current.map((w) => w.x + w.width));
+      const bottom = Math.max(...current.map((w) => w.y + w.height));
+      segments.push({ text: current.map((w) => w.text).join(' ').trim(), x, y, width: right - x, height: bottom - y, bottom });
+      current = [];
+    };
+    for (const word of ws) {
+      const prev = current[current.length - 1];
+      if (prev && word.x - (prev.x + prev.width) > gapLimit) flush();
+      current.push(word);
+    }
+    flush();
+  }
+  return segments
+    .filter((l) => l.text)
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+const LOCATION_HEADING_KEYWORDS = [
+  'FIRST AID', 'PRECAUTIONS', 'STORAGE', 'WARNING', 'DANGER', 'CAUTION',
+  'DIRECTIONS FOR USE', 'DOSE RATES', 'DOSAGE', 'GUARANTEED ANALYSIS',
+  'TANK MIXING', 'DISPOSAL', 'CONDITIONS OF SALE', 'NET WEIGHT', 'NET WT',
+  'MANUFACTURED BY', 'MARKETED BY', 'COMPOSITION', 'ACTIVE INGREDIENT',
+  'APPLICATION', 'PROTECTIVE', 'ANTIDOTE',
+];
+
+function isHeadingLikeLine(text: string): boolean {
+  const clean = text.trim().replace(/\s+/g, ' ');
+  if (clean.length < 3 || clean.length > 48) return false;
+  const letters = clean.match(/[\p{L}]/gu) ?? [];
+  if (letters.length < 3) return false;
+  const upper = clean.toUpperCase();
+  if (LOCATION_HEADING_KEYWORDS.some((kw) => upper.includes(kw))) return true;
+  if (clean.endsWith(':')) return true;
+  const upperCount = letters.filter((ch) => ch === ch.toUpperCase() && ch !== ch.toLowerCase()).length;
+  return upperCount / letters.length >= 0.65;
+}
+
+/**
+ * Computes a field's printed location from its evidence boxes and the page
+ * words: page, column (left/center/right third), vertical third, and the
+ * nearest printed heading above (or the heading line at the top of the
+ * field's own lines). Purely coordinate/text based — no cloud guessing.
+ * When coordinates are unavailable only the page is reported.
+ */
+export function computeFieldLocation(
+  field: ExtractedField,
+  pages: readonly TextPage[],
+  sourceImages: readonly SourceImageInfo[]
+): ExtractedField['location'] {
+  const boxes = field.bounding_boxes ?? [];
+  const pageNum = field.source_page ?? boxes[0]?.page ?? null;
+  if (!boxes.length) {
+    return field.value && pageNum ? { page: pageNum } : undefined;
+  }
+  const boxX = Math.min(...boxes.map((b) => b.x));
+  const boxY = Math.min(...boxes.map((b) => b.y));
+  const boxRight = Math.max(...boxes.map((b) => b.x + b.width));
+  const boxBottom = Math.max(...boxes.map((b) => b.y + b.height));
+  const boxImageId = boxes[0].image_id;
+  const boxPage = boxes[0].page;
+  const page = pages.find((p) => p.source_id === (field.source_image_id ?? boxImageId) && p.page === (pageNum ?? boxPage))
+    ?? pages.find((p) => p.source_id === boxImageId && p.page === boxPage);
+  const boxWordIds = new Set(boxes.flatMap((b) => b.word_ids ?? []));
+  const wordSets = [page?.embeddedWords ?? [], page?.words ?? []].filter((ws) => ws.length > 0);
+  const words = wordSets.sort(
+    (a, b) => b.filter((w) => boxWordIds.has(w.word_id)).length - a.filter((w) => boxWordIds.has(w.word_id)).length
+  )[0] ?? [];
+  const dims = sourceImages.find((s) => s.image_id === boxImageId && s.page === boxPage);
+  const pageWidth = dims?.width || (words.length ? Math.max(...words.map((w) => w.x + w.width)) : 0);
+  const pageHeight = dims?.height || (words.length ? Math.max(...words.map((w) => w.y + w.height)) : 0);
+  const centerX = (boxX + boxRight) / 2;
+  const centerY = (boxY + boxBottom) / 2;
+  const column = pageWidth > 0
+    ? centerX / pageWidth < 0.38 ? 'left' as const : centerX / pageWidth > 0.62 ? 'right' as const : 'center' as const
+    : undefined;
+  const vertical = pageHeight > 0
+    ? centerY / pageHeight < 0.34 ? 'top' as const : centerY / pageHeight > 0.66 ? 'bottom' as const : 'middle' as const
+    : undefined;
+
+  let heading: string | undefined;
+  let relation: 'under' | 'next_to' | undefined;
+  if (words.length) {
+    const lines = groupWordLines(words);
+    const boxHeight = Math.max(1, boxBottom - boxY);
+    // Heading line at the top of the field's own lines (value printed under it).
+    const ownTop = lines
+      .filter((l) => l.y >= boxY - 2 && l.y <= boxY + boxHeight * 0.5 && l.x < boxRight && l.x + l.width > boxX)
+      .sort((a, b) => a.y - b.y)[0];
+    if (ownTop && isHeadingLikeLine(ownTop.text) && ownTop.text.trim().toLowerCase() !== String(field.value ?? '').trim().toLowerCase()) {
+      heading = ownTop.text.trim().replace(/:$/, '').trim();
+      relation = 'under';
+    } else {
+      // Nearest heading-like printed line above the field box.
+      const above = lines
+        .filter((l) => l.bottom <= boxY + 2 && boxY - l.bottom <= Math.max(120, boxHeight * 4) && l.x < boxRight && l.x + l.width > boxX)
+        .sort((a, b) => b.bottom - a.bottom)[0];
+      if (above && isHeadingLikeLine(above.text)) {
+        heading = above.text.trim().replace(/:$/, '').trim();
+        relation = 'under';
+      }
+    }
+  }
+  return { page: pageNum ?? boxPage, column, vertical, heading, relation };
+}
+
 const REQUIRED_DISPLAY_FIELDS = [
   'product_name',
   'product_type',
@@ -55,6 +195,8 @@ const REQUIRED_DISPLAY_FIELDS = [
   'toxicity_warning',
   'storage_instruction',
   'disposal_instruction',
+  'net_weight',
+  'pack_size',
 ] as const;
 
 export function buildReport(
@@ -152,6 +294,12 @@ export function buildReport(
         status: FieldStatus.NOT_DETECTED,
       });
     }
+  }
+
+  // Printed location for each value, computed from coordinates/words only.
+  for (const field of Object.values(merged)) {
+    const location = computeFieldLocation(field, pages, sourceImages);
+    if (location) field.location = location;
   }
 
   if (synthetic) {

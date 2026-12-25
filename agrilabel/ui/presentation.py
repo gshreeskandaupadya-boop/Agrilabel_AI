@@ -64,7 +64,7 @@ def render_project_about(diagnostic, tts_diag) -> None:
     st.write('Dense labels, small print and language barriers make safety information hard to find. Inputs are front/back label images or PDFs; outputs are extracted text, status, source evidence and rule-based answers. The application does not certify products or provide treatment advice.')
     st.markdown('### 3 · Tools and actual integration')
     st.table([
-        {'Technology': 'OpenAI vision/text/TTS APIs', 'Status': 'Proposed in specification; NOT integrated. Faculty approval of local substitution is needed.'},
+        {'Technology': 'Cloud vision/text/TTS APIs', 'Status': 'Not integrated in this Python app; label reading is local.'},
         {'Technology': 'Development assistance', 'Status': 'Arena coding agent used for implementation and documentation; team must complete its own acknowledgement.'},
         {'Technology': 'Tesseract + OpenCV + Pillow', 'Status': 'Local OCR and image processing; Tesseract must be installed separately.'},
         {'Technology': 'Python, Streamlit, Pydantic, SQLite', 'Status': 'UI, contracts and optional local history.'},

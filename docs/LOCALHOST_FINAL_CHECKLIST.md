@@ -18,7 +18,7 @@ Use a locally installed free Python 3.11 and Tesseract. Internet is needed to in
 14. [ ] Save a report, search it, reopen it, confirm delete and clear-history controls, and download JSON/CSV/summary. History is private to the current session and is removed after session cleanup; download to retain it.
 15. [ ] Run `python -m pytest -v -ra` and record exact passed, failed and skipped counts; inspect `outputs\pytest_results.txt` for the sandbox run, which is not a substitute for your own.
 16. [ ] Capture actual screenshots listed in `docs\presentation\screenshot_checklist.md`; save them under `docs\presentation\screenshots\`. Never use mockups as application screenshots.
-17. [ ] Ask faculty to approve or reject the substitution of local OCR and deterministic rules for the original OpenAI runtime requirement, and document the actual decision.
+17. [ ] Ask faculty to approve or reject the substitution of local OCR and deterministic rules for the original cloud-AI runtime requirement, and document the actual decision.
 
 ## Troubleshooting
 - `py -3.11` not found: install Python 3.11 and enable the Python launcher, then rerun setup.

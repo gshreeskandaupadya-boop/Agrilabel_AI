@@ -216,3 +216,33 @@ test('born-digital PDF with blank browser-rendered pages still reads label field
   const readOk = Object.values(report.fields).filter((f) => f.status === 'READ_OK').length;
   assert.ok(readOk > 0, 'fields must be read despite blank client pages');
 });
+
+test('YaraVita Safe K: net weight, pack size and computed locations come from printed text positions', async () => {
+  const input = {
+    pages: [
+      { buffer: fs.readFileSync('tests/fixtures/yaravita-safe-k-page1.png'), filename: 'yaravita-safe-k-page1.png', page: 1 },
+      { buffer: fs.readFileSync('tests/fixtures/yaravita-safe-k-page2.png'), filename: 'yaravita-safe-k-page2.png', page: 2 },
+    ],
+    rotationDeg: 0,
+    originalPdf: fs.readFileSync('tests/fixtures/yaravita-safe-k.pdf'),
+  };
+  const { ocrResult } = await scanOcr(input as never, null, ProductCategory.FERTILIZER, ['eng']);
+  assert.equal(ocrResult.status, 'OCR_COMPLETE');
+  const report = reportFromOcr(ocrResult).report;
+
+  // Net weight printed under its own heading at the foot of page 1.
+  assert.equal(report.fields.net_weight.status, 'READ_OK');
+  assert.equal(report.fields.net_weight.value, '7.28kg');
+  assert.equal(report.fields.net_weight.location?.page, 1);
+  assert.equal(report.fields.net_weight.location?.heading, 'Net weight');
+
+  // Standalone pack amount printed directly above the net-weight heading.
+  assert.equal(report.fields.pack_size.status, 'READ_OK');
+  assert.equal(report.fields.pack_size.value, '5 litres');
+  assert.equal(report.fields.pack_size.location?.page, 1);
+
+  // Dose location is computed from the printed heading above the dose rows.
+  assert.equal(report.fields.dose_instruction.status, 'READ_OK');
+  assert.equal(report.fields.dose_instruction.location?.page, 2);
+  assert.ok((report.fields.dose_instruction.location?.heading ?? '').includes('DOSE RATES'));
+});

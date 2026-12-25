@@ -1631,19 +1631,6 @@ small, .helper {
   border-top: 1px solid var(--line);
 }
 
-.raw-pre {
-  background: var(--field);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0.75rem;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 0.85rem;
-  max-height: 360px;
-  overflow: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
 .settings-row {
   display: flex;
   justify-content: space-between;

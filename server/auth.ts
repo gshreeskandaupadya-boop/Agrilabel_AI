@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { Request, Response, NextFunction } from 'express';
 import { getDb, ObjectId } from './db.js';
+import { getProfileTokenVersion } from './profileStore.js';
 
 const BCRYPT_ROUNDS = 12;
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '24h';
@@ -20,13 +21,13 @@ function jwtSecret(): string {
   return s;
 }
 
-export function signToken(payload: { sub: string; role: string }): string {
+export function signToken(payload: { sub: string; role: string; tv?: number }): string {
   return jwt.sign(payload, jwtSecret(), { expiresIn: JWT_EXPIRES } as jwt.SignOptions);
 }
 
-export function verifyToken(token: string): { sub: string; role: string } | null {
+export function verifyToken(token: string): { sub: string; role: string; tv?: number } | null {
   try {
-    const decoded = jwt.verify(token, jwtSecret()) as { sub: string; role: string };
+    const decoded = jwt.verify(token, jwtSecret()) as { sub: string; role: string; tv?: number };
     return decoded;
   } catch {
     return null;
@@ -77,7 +78,7 @@ export async function authenticateAdmin(username: string, password: string): Pro
 declare global {
   namespace Express {
     interface Request {
-      authUser?: { sub: string; role: string };
+      authUser?: { sub: string; role: string; tv?: number };
     }
   }
 }
@@ -86,7 +87,7 @@ declare global {
  * Bearer-token auth middleware.
  * Protects routes that require authentication.
  */
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const header = req.headers.authorization || '';
   const match = header.match(/^Bearer\s+(.+)$/i);
   if (!match) {
@@ -97,6 +98,20 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   if (!payload) {
     res.status(401).json({ error: 'Invalid or expired token.' });
     return;
+  }
+  // Profile tokens carry a token_version (tv). PIN change/recovery/admin
+  // temporary PIN bump it, which signs out every older session at once.
+  if (payload.role === 'profile') {
+    try {
+      const current = await getProfileTokenVersion(payload.sub);
+      if ((payload.tv ?? 0) !== current) {
+        res.status(401).json({ error: 'Invalid or expired token.' });
+        return;
+      }
+    } catch {
+      res.status(401).json({ error: 'Invalid or expired token.' });
+      return;
+    }
   }
   req.authUser = payload;
   next();

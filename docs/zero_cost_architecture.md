@@ -8,15 +8,15 @@ This project operates with a strictly zero-cost budget. No paid APIs, cloud serv
 
 | Original Specification | Zero-Cost Alternative | Status |
 |------------------------|----------------------|--------|
-| OpenAI GPT-4 Vision | Tesseract OCR + deterministic regex/rule-based extraction | ✅ Implemented |
-| OpenAI Whisper | eSpeak NG + Windows System.Speech SAPI (offline TTS) | ✅ Implemented |
-| OpenAI Embeddings | Keyword matching + field detection logic | ✅ Implemented |
-| OpenAI Translation | Static phrase bank with en/hi/kn templates (reviewed: false until native review) | ✅ Implemented |
-| OpenAI Text Completion | Finite-state intent detection in QA router | ✅ Implemented |
+| Cloud vision API (original specification) | Tesseract OCR + deterministic regex/rule-based extraction | ✅ Implemented |
+| Cloud speech-to-text API (original specification) | eSpeak NG + Windows System.Speech SAPI (offline TTS) | ✅ Implemented |
+| Cloud embeddings API (original specification) | Keyword matching + field detection logic | ✅ Implemented |
+| Cloud translation API (original specification) | Static phrase bank with en/hi/kn templates (reviewed: false until native review) | ✅ Implemented |
+| Cloud text completion API (original specification) | Finite-state intent detection in QA router | ✅ Implemented |
 
 ## Vision API Replacement
 
-- **Original**: OpenAI `gpt-4-vision` for label understanding
+- **Original**: cloud vision model for label understanding
 - **Alternative**: Tesseract OCR (open-source, locally executable) with `pytesseract` wrapper
 - **Capabilities**: Text extraction from label photographs, PDFs, rotated/captured images
 - **Limitations**: No semantic understanding beyond OCR text; extraction relies on keyword dictionaries and regex patterns
@@ -24,7 +24,7 @@ This project operates with a strictly zero-cost budget. No paid APIs, cloud serv
 
 ## Translation API Replacement
 
-- **Original**: OpenAI `gpt-4` or similar for multilingual translation
+- **Original**: cloud model or similar for multilingual translation
 - **Alternative**: Static phrase bank loaded from `assets/phrase_bank/phrases.json`
 - **Languages**: English, Hindi (`hin`), Kannada (`kan`)
 - **Review status**: `reviewed: false` for Hindi and Kannada until native speaker approval
@@ -33,7 +33,7 @@ This project operates with a strictly zero-cost budget. No paid APIs, cloud serv
 
 ## Text-to-Speech API Replacement
 
-- **Original**: OpenAI or commercial TTS API
+- **Original**: cloud or commercial TTS API
 - **Alternative**: 
   - Windows `System.Speech.Synthesis.SpeechSynthesizer` (offline, system-installed English voice)
   - `eSpeak NG` open-source TTS engine (if installed)
@@ -43,7 +43,7 @@ This project operates with a strictly zero-cost budget. No paid APIs, cloud serv
 
 ## Q&A and NLP Replacement
 
-- **Original**: OpenAI `gpt-4` for conversational Q&A
+- **Original**: cloud model for conversational Q&A
 - **Alternative**: Deterministic rule-based QA router with:
   - Pattern matching for unsafe requests (dose calculation, recommendations, diagnosis)
   - Multilingual keyword lists for core field routing
@@ -77,7 +77,7 @@ This project operates with a strictly zero-cost budget. No paid APIs, cloud serv
 
 ## Academic Honesty
 
-- Deviation from original OpenAI API architecture is explicitly documented
-- No claim of OpenAI API integration in the running application
+- Deviation from original cloud API architecture is explicitly documented
+- No claim of cloud API integration in the Python application
 - `AI_PROVIDER=none` environment variable setting confirms zero-cost architecture
 - AI tools used during development (code generation, testing) are distinct from models integrated into the running application

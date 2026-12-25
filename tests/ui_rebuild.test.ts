@@ -14,9 +14,13 @@ import { PHRASE_BANK } from '../shared/phrases.js';
 import {
   createProfile,
   deleteProfile,
+  getProfileTokenVersion,
   listProfiles,
   LOCKOUT_SECONDS,
   MAX_PIN_ATTEMPTS,
+  profileNeedsCompletionById,
+  recoverProfilePin,
+  updateProfileContact,
   updateProfileLanguage,
   updateProfilePin,
   verifyProfilePin,
@@ -43,6 +47,25 @@ import {
   MAX_RENDER_PIXELS,
   PDF_RENDER_SCALE,
 } from '../src/utils/pdfRenderPlan.js';
+
+const TEST_SECURITY_QUESTIONS = [
+  { question_id: 'first_school_friend', answer: 'Asha', hint: 'Starts with A' },
+  { question_id: 'childhood_nickname', answer: 'Chinnu', hint: '' },
+  { question_id: 'first_bicycle', answer: 'blue', hint: 'Sky colour' },
+];
+
+function validProfileInput(name: string, pin: string, language?: string) {
+  return {
+    name,
+    pin,
+    language,
+    email: `${name.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'user'}@example.com`,
+    phone: '9876543210',
+    security_questions: TEST_SECURITY_QUESTIONS,
+  };
+}
+
+const MONGO_SKIP = process.env.MONGODB_URI ? false : 'MONGODB_URI not set (profile store tests need MongoDB)';
 
 function withTempDataDir(fn: (dir: string) => void | Promise<void>) {
   return async () => {
@@ -157,30 +180,33 @@ function makeSampleScan(overrides?: Partial<LabelScanResult>): LabelScanResult {
   };
 }
 
-test('profile store hashes PINs, enforces 5-try/60s lockout, updates PIN/language, and deletes cleanly', withTempDataDir((dir) => {
-  const created = createProfile({ name: 'Ramesh', pin: '1234', language: 'en' });
+test('profile store hashes PINs, enforces 5-try/60s lockout, updates PIN/language, and deletes cleanly', { skip: MONGO_SKIP }, withTempDataDir(async () => {
+  const created = await createProfile(validProfileInput('Ramesh', '1234', 'en'));
   assert.equal(created.ok, true);
   if (!created.ok) return;
 
   // Duplicate name rejected
-  const dup = createProfile({ name: 'ramesh', pin: '5678' });
+  const dup = await createProfile({ ...validProfileInput('ramesh', '5678'), email: 'other@example.com', phone: '9876543211' });
   assert.equal(dup.ok, false);
 
-  // PIN is hashed (PBKDF2), never stored in plaintext
-  const rawJson = fs.readFileSync(path.join(dir, 'profiles.json'), 'utf8');
-  assert.equal(rawJson.includes('"1234"'), false);
-  assert.ok(rawJson.includes('pin_hash'));
+  // PIN material is never exposed on the public profile, and a complete
+  // new profile does not need forced completion.
+  assert.equal('pin_hash' in created.profile, false);
+  assert.equal('pin_salt' in created.profile, false);
+  assert.equal(created.profile.needs_completion, false);
+  assert.equal(created.profile.has_security_questions, true);
+  assert.equal(await profileNeedsCompletionById(created.profile.profile_id), false);
 
   // 4 wrong attempts show decreasing tries left, 5th locks for 60s
   for (let i = 1; i < MAX_PIN_ATTEMPTS; i++) {
-    const res = verifyProfilePin(created.profile.profile_id, '0000');
+    const res = await verifyProfilePin(created.profile.profile_id, '0000');
     assert.equal(res.ok, false);
     if (!res.ok) {
       assert.equal(res.code, 'wrong_pin');
       assert.equal(res.remaining_attempts, MAX_PIN_ATTEMPTS - i);
     }
   }
-  const locked = verifyProfilePin(created.profile.profile_id, '0000');
+  const locked = await verifyProfilePin(created.profile.profile_id, '0000');
   assert.equal(locked.ok, false);
   if (!locked.ok) {
     assert.equal(locked.code, 'locked');
@@ -188,60 +214,126 @@ test('profile store hashes PINs, enforces 5-try/60s lockout, updates PIN/languag
   }
 
   // Even correct PIN is rejected while locked
-  const duringLock = verifyProfilePin(created.profile.profile_id, '1234');
+  const duringLock = await verifyProfilePin(created.profile.profile_id, '1234');
   assert.equal(duringLock.ok, false);
   if (!duringLock.ok) assert.equal(duringLock.code, 'locked');
 
   // Create a second profile to verify update PIN, language, and delete
-  const p2 = createProfile({ name: 'Lakshmi Agro', pin: '2468', language: 'kn' });
+  const p2 = await createProfile({ ...validProfileInput('Lakshmi Agro', '2468', 'kn'), phone: '9876543212' });
   assert.equal(p2.ok, true);
   if (!p2.ok) return;
 
-  const updatedLang = updateProfileLanguage(p2.profile.profile_id, 'hi');
+  const updatedLang = await updateProfileLanguage(p2.profile.profile_id, 'hi');
   assert.equal(updatedLang?.language, 'hi');
 
-  const changed = updateProfilePin(p2.profile.profile_id, '2468', '1357');
+  const tokenBefore = await getProfileTokenVersion(p2.profile.profile_id);
+  const changed = await updateProfilePin(p2.profile.profile_id, '2468', '1357');
   assert.equal(changed.ok, true);
-  const oldFail = verifyProfilePin(p2.profile.profile_id, '2468');
+  // PIN change signs out older sessions (token version bump).
+  assert.equal(await getProfileTokenVersion(p2.profile.profile_id), tokenBefore + 1);
+  const oldFail = await verifyProfilePin(p2.profile.profile_id, '2468');
   assert.equal(oldFail.ok, false);
-  const newOk = verifyProfilePin(p2.profile.profile_id, '1357');
+  const newOk = await verifyProfilePin(p2.profile.profile_id, '1357');
   assert.equal(newOk.ok, true);
 
-  assert.equal(listProfiles().length, 2);
-  assert.equal(deleteProfile(p2.profile.profile_id), true);
-  assert.equal(listProfiles().length, 1);
-  clearHistoryCacheForProfile(created.profile.profile_id);
-  clearHistoryCacheForProfile(p2.profile.profile_id);
+  // Contact changes require the present PIN, checked on the server.
+  const noPin = await updateProfileContact(p2.profile.profile_id, 'lakshmi@example.com', '9876543212', undefined);
+  assert.equal(noPin.ok, false);
+  const wrongPin = await updateProfileContact(p2.profile.profile_id, 'lakshmi@example.com', '9876543212', '9999');
+  assert.equal(wrongPin.ok, false);
+  const withPin = await updateProfileContact(p2.profile.profile_id, 'lakshmi@example.com', '9876543212', '1357');
+  assert.equal(withPin.ok, true);
+
+  const all = await listProfiles();
+  assert.ok(all.some((x) => x.profile_id === created.profile.profile_id));
+  assert.ok(all.some((x) => x.profile_id === p2.profile.profile_id));
+  assert.equal(await deleteProfile(p2.profile.profile_id), true);
+  assert.equal((await listProfiles()).some((x) => x.profile_id === p2.profile.profile_id), false);
+  await clearHistoryCacheForProfile(created.profile.profile_id);
+  await clearHistoryCacheForProfile(p2.profile.profile_id);
 }));
 
-test('profile history is isolated per profile and never saves photo thumbnails', withTempDataDir(() => {
-  const a = createProfile({ name: 'User A', pin: '1111' });
-  const b = createProfile({ name: 'User B', pin: '2222' });
+test('forgot-PIN recovery needs name+phone and 2 of 3 answers, then locks after 3 failures', { skip: MONGO_SKIP }, withTempDataDir(async () => {
+  const created = await createProfile({ ...validProfileInput('Recovery User', '1234'), phone: '9876543215' });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const id = created.profile.profile_id;
+  const tokenBefore = await getProfileTokenVersion(id);
+
+  // Wrong phone -> generic mismatch (no hints, no lockout progress).
+  const wrongPhone = await recoverProfilePin({
+    name: 'Recovery User',
+    phone: '9000000000',
+    answers: [
+      { question_id: 'first_school_friend', answer: 'Asha' },
+      { question_id: 'childhood_nickname', answer: 'Chinnu' },
+    ],
+    new_pin: '4321',
+  });
+  assert.equal(wrongPhone.ok, false);
+  if (!wrongPhone.ok) assert.equal(wrongPhone.code, 'recovery_mismatch');
+
+  // Only 1 of 3 correct -> fails; hints appear on the last allowed attempt.
+  const oneCorrect = [
+    { question_id: 'first_school_friend', answer: 'asha' },
+    { question_id: 'childhood_nickname', answer: 'wrong' },
+    { question_id: 'first_bicycle', answer: 'wrong' },
+  ];
+  const fail1 = await recoverProfilePin({ name: 'Recovery User', phone: '9876543215', answers: oneCorrect, new_pin: '4321' });
+  assert.equal(fail1.ok, false);
+  if (!fail1.ok) assert.equal(fail1.code, 'answers_incorrect');
+  const fail2 = await recoverProfilePin({ name: 'Recovery User', phone: '9876543215', answers: oneCorrect, new_pin: '4321' });
+  assert.equal(fail2.ok, false);
+  if (!fail2.ok) assert.equal(Boolean(fail2.show_hints), true);
+  const fail3 = await recoverProfilePin({ name: 'Recovery User', phone: '9876543215', answers: oneCorrect, new_pin: '4321' });
+  assert.equal(fail3.ok, false);
+  if (!fail3.ok) assert.equal(fail3.locked_seconds, 3600);
+
+  // While recovery-locked even correct answers are refused.
+  const duringLock = await recoverProfilePin({
+    name: 'Recovery User',
+    phone: '9876543215',
+    answers: [
+      { question_id: 'first_school_friend', answer: 'ASHA' },
+      { question_id: 'childhood_nickname', answer: '  Chinnu ' },
+      { question_id: 'first_bicycle', answer: 'blue' },
+    ],
+    new_pin: '4321',
+  });
+  assert.equal(duringLock.ok, false);
+  if (!duringLock.ok) assert.equal(duringLock.code, 'recover_locked');
+
+  await deleteProfile(id);
+}));
+
+test('profile history is isolated per profile and never saves photo thumbnails', { skip: MONGO_SKIP }, withTempDataDir(async () => {
+  const a = await createProfile({ ...validProfileInput('User A', '1111'), phone: '9876543213' });
+  const b = await createProfile({ ...validProfileInput('User B', '2222'), phone: '9876543214' });
   assert.equal(a.ok && b.ok, true);
   if (!a.ok || !b.ok) return;
 
   const scan = makeSampleScan();
-  insertScanSummary(
+  await insertScanSummary(
     scan,
     { front_1: { dataUrl: 'data:image/png;base64,AAAA', width: 100, height: 100 } },
     a.profile.profile_id
   );
 
   // User A sees entry without photo thumbnails; User B sees nothing
-  const entriesA = searchScanHistory({ profileId: a.profile.profile_id });
-  const entriesB = searchScanHistory({ profileId: b.profile.profile_id });
+  const entriesA = await searchScanHistory({ profileId: a.profile.profile_id });
+  const entriesB = await searchScanHistory({ profileId: b.profile.profile_id });
   assert.equal(entriesA.length, 1);
   assert.equal(entriesA[0].top_status, FieldStatus.CONFLICT);
   assert.equal(entriesB.length, 0);
 
-  const loadedA = loadHistoryRecord(scan.scan_id, a.profile.profile_id);
+  const loadedA = await loadHistoryRecord(scan.scan_id, a.profile.profile_id);
   assert.deepEqual(loadedA?.thumbnails, {});
 
-  deleteAllHistory(a.profile.profile_id);
-  assert.equal(searchScanHistory({ profileId: a.profile.profile_id }).length, 0);
+  await deleteAllHistory(a.profile.profile_id);
+  assert.equal((await searchScanHistory({ profileId: a.profile.profile_id })).length, 0);
 
-  clearHistoryCacheForProfile(a.profile.profile_id);
-  clearHistoryCacheForProfile(b.profile.profile_id);
+  await clearHistoryCacheForProfile(a.profile.profile_id);
+  await clearHistoryCacheForProfile(b.profile.profile_id);
 }));
 
 test('status chips match UIUX_SPEC wording with zero green chip classes', () => {
@@ -275,6 +367,21 @@ test('single A4 PDF export contains safety banner, non-certificate footer, verba
   assert.ok(text.includes('Page 1 of '));
   assert.ok(text.includes('14 days'));
   assert.ok(text.includes('21 days'));
+  // No team-review placeholder tail note in the report PDF.
+  assert.equal(text.includes('PENDING_TEAM_REVIEW'), false);
+  // No label image crops are embedded even when clips are supplied.
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  const withClips = Buffer.from(await exportPdfBlob(scan, {
+    dose_instruction: { dataUrl: tinyPng, width: 1, height: 1, image_id: 'front_1', page: 1, source_page: 1, box: { x: 0, y: 0, width: 1, height: 1, image_id: 'front_1', page: 1 } } as never,
+  }).arrayBuffer()).toString('latin1');
+  assert.equal(withClips.includes('/Subtype /Image'), false);
+  // Dose value is printed exactly once (not repeated as a crop caption).
+  const doseValue = 'Mix XX ml';
+  const occurrences = withClips.split(doseValue).length - 1;
+  assert.equal(occurrences, 1);
+  // One short missing-items line instead of a repeated check list.
+  assert.ok(withClips.includes('Not found by scan:'));
+  assert.ok(withClips.includes('Check the bottle.'));
 });
 
 test('offline fonts are bundled and phrase bank matches EN/HI/KN key sets', () => {

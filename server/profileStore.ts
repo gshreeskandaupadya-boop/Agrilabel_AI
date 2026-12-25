@@ -1,10 +1,14 @@
 import crypto from 'node:crypto';
 import type { DisplayLanguage } from '../shared/types.js';
 import { isValidEmail, isValidIndianPhone, normalizeEmail, normalizeIndianPhone } from '../shared/contact.js';
+import { normalizeSecurityAnswer, validateSecurityQuestionInputs } from '../shared/securityQuestions.js';
 import { getDb, ObjectId } from './db.js';
 
 export const MAX_PIN_ATTEMPTS = 5;
 export const LOCKOUT_SECONDS = 60;
+export const MAX_RECOVER_ATTEMPTS = 3;
+export const RECOVER_LOCKOUT_SECONDS = 3600;
+export const TEMP_PIN_TTL_MS = 24 * 60 * 60 * 1000;
 const PBKDF2_ITERATIONS = 200_000;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -22,6 +26,13 @@ export interface StoredProfile {
   /** Owner-only contact details; absent on profiles created before this field existed. */
   email?: string | null;
   phone?: string | null;
+  /** Salted PBKDF2 hashes of normalised answers; plaintext is never stored. */
+  security_questions?: Array<{ question_id: string; answer_hash: string; salt: string; hint: string | null }>;
+  token_version?: number;
+  must_change_pin?: boolean;
+  temp_pin_expires_at?: number | null;
+  recover_failed_attempts?: number;
+  recover_locked_until?: number | null;
 }
 
 export interface PublicProfile {
@@ -37,6 +48,10 @@ export interface PublicProfile {
   phone: string | null;
   has_email: boolean;
   has_phone: boolean;
+  has_security_questions: boolean;
+  needs_completion: boolean;
+  must_change_pin: boolean;
+  temp_pin_expires_at: number | null;
 }
 
 export type VerifyPinResult =
@@ -69,6 +84,43 @@ function verifyHash(pin: string, saltHex: string, expectedHex: string): boolean 
   return crypto.timingSafeEqual(actual, expected);
 }
 
+function profileNeedsCompletion(p: StoredProfile): boolean {
+  return !p.email || !p.phone || (p.security_questions?.length ?? 0) !== 3 || Boolean(p.must_change_pin);
+}
+
+function hashSecurityAnswer(answer: string, saltHex: string): string {
+  const salt = Buffer.from(saltHex, 'hex');
+  return crypto.pbkdf2Sync(answer, salt, PBKDF2_ITERATIONS, 32, 'sha256').toString('hex');
+}
+
+function makeSecurityQuestions(questions: Array<{ question_id: string; answer: string; hint: string | null }>) {
+  return questions.map((q) => {
+    const salt = crypto.randomBytes(16).toString('hex');
+    return { question_id: q.question_id, answer_hash: hashSecurityAnswer(q.answer, salt), salt, hint: q.hint };
+  });
+}
+
+function verifySecurityAnswer(stored: { answer_hash: string; salt: string }, answer: string): boolean {
+  const actual = Buffer.from(hashSecurityAnswer(normalizeSecurityAnswer(answer), stored.salt), 'hex');
+  const expected = Buffer.from(stored.answer_hash, 'hex');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
+export async function getProfileTokenVersion(profileId: string): Promise<number> {
+  if (!isValidProfileId(profileId)) return 0;
+  const col = await profilesCol();
+  const doc = await col.findOne({ profile_id: profileId }, { projection: { token_version: 1 } });
+  return (doc as any)?.token_version ?? 0;
+}
+
+export async function profileNeedsCompletionById(profileId: string): Promise<boolean> {
+  if (!isValidProfileId(profileId)) return false;
+  const col = await profilesCol();
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) return false;
+  return profileNeedsCompletion(doc as any as StoredProfile);
+}
+
 function toPublic(p: StoredProfile, includeContact = true): PublicProfile {
   const remainingMs = Math.max(0, (p.locked_until || 0) - Date.now());
   const email = includeContact ? (p.email ?? null) : null;
@@ -86,6 +138,10 @@ function toPublic(p: StoredProfile, includeContact = true): PublicProfile {
     phone,
     has_email: Boolean(email),
     has_phone: Boolean(phone),
+    has_security_questions: (p.security_questions?.length ?? 0) === 3,
+    needs_completion: profileNeedsCompletion(p),
+    must_change_pin: Boolean(p.must_change_pin),
+    temp_pin_expires_at: p.temp_pin_expires_at ?? null,
   };
 }
 
@@ -119,6 +175,14 @@ export async function listProfiles(): Promise<PublicProfile[]> {
     locked_until: d.locked_until || 0,
     created_at: d.created_at,
     last_scan_at: d.last_scan_at ?? null,
+    email: d.email ?? null,
+    phone: d.phone ?? null,
+    security_questions: d.security_questions,
+    token_version: d.token_version,
+    must_change_pin: d.must_change_pin,
+    temp_pin_expires_at: d.temp_pin_expires_at ?? null,
+    recover_failed_attempts: d.recover_failed_attempts,
+    recover_locked_until: d.recover_locked_until ?? null,
   })) as StoredProfile[];
 
   // Contact details are never exposed in list views — only to the owner
@@ -146,6 +210,7 @@ export async function createProfile(input: {
   email?: unknown;
   phone?: unknown;
   language?: unknown;
+  security_questions?: unknown;
 }): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string; code?: string }> {
   const name = normalizeName(input.name);
   if (!name || name.length > 40) {
@@ -162,6 +227,8 @@ export async function createProfile(input: {
   if (!pin) {
     return { ok: false, error: 'Enter a 4-digit PIN using numbers only.', code: 'invalid_pin' };
   }
+  const sq = validateSecurityQuestionInputs(input.security_questions);
+  if (!sq.ok) return { ok: false, error: sq.error, code: sq.code };
   const col = await profilesCol();
   const existing = await col.findOne({ name: { $regex: new RegExp(`^${escapeRegExp(name)}$`, 'i') } });
   if (existing) {
@@ -180,6 +247,12 @@ export async function createProfile(input: {
     last_scan_at: null,
     email: normalizeEmail(input.email),
     phone,
+    security_questions: makeSecurityQuestions(sq.questions),
+    token_version: 0,
+    must_change_pin: false,
+    temp_pin_expires_at: null,
+    recover_failed_attempts: 0,
+    recover_locked_until: null,
   };
   await col.insertOne(created as any);
   return { ok: true, profile: toPublic(created) };
@@ -207,6 +280,15 @@ async function checkPinAgainstProfile(
   if (profile.locked_until && profile.locked_until <= now) {
     profile.failed_attempts = 0;
     profile.locked_until = 0;
+  }
+
+  if (profile.temp_pin_expires_at && profile.temp_pin_expires_at <= now) {
+    return {
+      ok: false,
+      code: 'wrong_pin',
+      message: unifiedError ? WRONG_NAME_OR_PIN : 'This temporary PIN has expired.',
+      remaining_attempts: 0,
+    };
   }
 
   if (verifyHash(pin, profile.pin_salt, profile.pin_hash)) {
@@ -305,7 +387,10 @@ export async function updateProfilePin(
   const saltHex = crypto.randomBytes(16).toString('hex');
   await col.updateOne(
     { profile_id: profileId },
-    { $set: { pin_salt: saltHex, pin_hash: hashPin(nextPin, saltHex), failed_attempts: 0, locked_until: 0 } }
+    {
+      $set: { pin_salt: saltHex, pin_hash: hashPin(nextPin, saltHex), failed_attempts: 0, locked_until: 0, must_change_pin: false, temp_pin_expires_at: null },
+      $inc: { token_version: 1 },
+    }
   );
   const doc = await col.findOne({ profile_id: profileId });
   if (!doc) return { ok: false, code: 'not_found', message: 'Profile not found.' };
@@ -333,10 +418,17 @@ export async function updateProfileLanguage(profileId: string, language: unknown
 export async function updateProfileContact(
   profileId: string,
   emailInput: unknown,
-  phoneInput: unknown
-): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string; code?: string }> {
+  phoneInput: unknown,
+  pinInput?: unknown
+): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string; code?: string; locked_seconds?: number }> {
   if (!isValidProfileId(profileId)) {
     return { ok: false, error: 'Profile not found.', code: 'not_found' };
+  }
+  // Completing/correcting contact details always requires the present PIN,
+  // checked on the server with the usual attempt limits.
+  const checked = await verifyProfilePin(profileId, pinInput);
+  if (!checked.ok) {
+    return { ok: false, error: checked.message, code: checked.code, locked_seconds: checked.locked_seconds };
   }
   if (!isValidEmail(emailInput)) {
     return { ok: false, error: 'Enter a valid email address.', code: 'invalid_email' };
@@ -365,7 +457,7 @@ export async function updateProfileContact(
  */
 export async function updateProfileDetails(
   profileId: string,
-  input: { pin: unknown; name?: unknown; email?: unknown; phone?: unknown }
+  input: { pin: unknown; name?: unknown; email?: unknown; phone?: unknown; security_questions?: unknown }
 ): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string; code?: string; locked_seconds?: number }> {
   if (!isValidProfileId(profileId)) {
     return { ok: false, error: 'Profile not found.', code: 'not_found' };
@@ -393,13 +485,174 @@ export async function updateProfileDetails(
   if (clash) {
     return { ok: false, error: 'A profile with this name already exists.', code: 'name_taken' };
   }
+  const setFields: Record<string, unknown> = { name, email: normalizeEmail(input.email), phone };
+  if (input.security_questions !== undefined) {
+    const sq = validateSecurityQuestionInputs(input.security_questions);
+    if (!sq.ok) return { ok: false, error: sq.error, code: sq.code };
+    setFields.security_questions = makeSecurityQuestions(sq.questions);
+  }
   await col.updateOne(
     { profile_id: profileId },
-    { $set: { name, email: normalizeEmail(input.email), phone } }
+    { $set: setFields }
   );
   const doc = await col.findOne({ profile_id: profileId });
   if (!doc) return { ok: false, error: 'Profile not found.', code: 'not_found' };
   return { ok: true, profile: toPublic(doc as any as StoredProfile) };
+}
+
+export interface PublicSecurityQuestion {
+  question_id: string;
+  hint: string | null;
+}
+
+export async function getSecurityQuestionsForProfile(profileId: string): Promise<PublicSecurityQuestion[] | null> {
+  if (!isValidProfileId(profileId)) return null;
+  const col = await profilesCol();
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) return null;
+  const stored = (doc as any as StoredProfile).security_questions ?? [];
+  if (stored.length !== 3) return null;
+  return stored.map((q) => ({ question_id: q.question_id, hint: q.hint }));
+}
+
+export async function updateProfileSecurityQuestions(
+  profileId: string,
+  currentPin: unknown,
+  securityQuestions: unknown
+): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string; code?: string; locked_seconds?: number }> {
+  if (!isValidProfileId(profileId)) {
+    return { ok: false, error: 'Profile not found.', code: 'not_found' };
+  }
+  const checked = await verifyProfilePin(profileId, currentPin);
+  if (!checked.ok) {
+    return { ok: false, error: checked.message, code: checked.code, locked_seconds: checked.locked_seconds };
+  }
+  const sq = validateSecurityQuestionInputs(securityQuestions);
+  if (!sq.ok) return { ok: false, error: sq.error, code: sq.code };
+  const col = await profilesCol();
+  await col.updateOne(
+    { profile_id: profileId },
+    { $set: { security_questions: makeSecurityQuestions(sq.questions) } }
+  );
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) return { ok: false, error: 'Profile not found.', code: 'not_found' };
+  return { ok: true, profile: toPublic(doc as any as StoredProfile) };
+}
+
+export type RecoverPinResult =
+  | { ok: true }
+  | { ok: false; code: string; error: string; locked_seconds?: number; show_hints?: boolean; questions?: PublicSecurityQuestion[] };
+
+/**
+ * Forgot-PIN recovery: profile name + phone must match, then at least 2 of
+ * the 3 security answers must be correct (case/space-insensitive). 3 failed
+ * attempts lock recovery for 1 hour. Errors stay generic. On success the
+ * PIN is replaced, old sessions are signed out (token_version bump) and
+ * saved history stays linked to the same profile_id.
+ */
+export async function recoverProfilePin(input: {
+  name?: unknown;
+  phone?: unknown;
+  answers?: unknown;
+  new_pin?: unknown;
+}): Promise<RecoverPinResult> {
+  const generic: RecoverPinResult = { ok: false, code: 'recovery_mismatch', error: 'Details did not match.' };
+  const name = normalizeName(input.name);
+  const phone = normalizeIndianPhone(input.phone);
+  if (!name || !phone) return generic;
+  const col = await profilesCol();
+  const doc = await col.findOne({ name: { $regex: new RegExp(`^${escapeRegExp(name)}$`, 'i') } });
+  if (!doc) return generic;
+  const profile = doc as any as StoredProfile;
+  if (!profile.phone || profile.phone !== phone) return generic;
+  const now = Date.now();
+  if (profile.recover_locked_until && profile.recover_locked_until > now) {
+    return { ok: false, code: 'recover_locked', error: 'Too many wrong tries.', locked_seconds: Math.ceil((profile.recover_locked_until - now) / 1000) };
+  }
+  const stored = profile.security_questions ?? [];
+  if (stored.length !== 3) return generic;
+  const newPin = validatePin(input.new_pin);
+  if (!newPin) return { ok: false, code: 'invalid_pin', error: 'New PIN must be 4 digits.' };
+  const provided = new Map<string, string>();
+  if (Array.isArray(input.answers)) {
+    for (const raw of input.answers as Array<{ question_id?: unknown; answer?: unknown }>) {
+      const qid = String(raw?.question_id ?? '');
+      if (qid) provided.set(qid, String(raw?.answer ?? ''));
+    }
+  }
+  let correct = 0;
+  for (const sq of stored) {
+    const given = provided.get(sq.question_id);
+    if (given !== undefined && verifySecurityAnswer(sq, given)) correct += 1;
+  }
+  if (correct < 2) {
+    const attempts = (profile.recover_failed_attempts || 0) + 1;
+    const update: Record<string, unknown> = { recover_failed_attempts: attempts };
+    let lockedSeconds: number | undefined;
+    if (attempts >= MAX_RECOVER_ATTEMPTS) {
+      update.recover_locked_until = now + RECOVER_LOCKOUT_SECONDS * 1000;
+      update.recover_failed_attempts = 0;
+      lockedSeconds = RECOVER_LOCKOUT_SECONDS;
+    }
+    await col.updateOne({ profile_id: profile.profile_id }, { $set: update });
+    return {
+      ok: false,
+      code: 'answers_incorrect',
+      error: 'Not enough correct answers.',
+      ...(attempts >= MAX_RECOVER_ATTEMPTS - 1 ? { show_hints: true } : {}),
+      ...(lockedSeconds ? { locked_seconds: lockedSeconds } : {}),
+      questions: stored.map((q) => ({ question_id: q.question_id, hint: q.hint })),
+    };
+  }
+  const saltHex = crypto.randomBytes(16).toString('hex');
+  await col.updateOne(
+    { profile_id: profile.profile_id },
+    {
+      $set: {
+        pin_salt: saltHex,
+        pin_hash: hashPin(newPin, saltHex),
+        failed_attempts: 0,
+        locked_until: 0,
+        must_change_pin: false,
+        temp_pin_expires_at: null,
+        recover_failed_attempts: 0,
+        recover_locked_until: null,
+      },
+      $inc: { token_version: 1 },
+    }
+  );
+  return { ok: true };
+}
+
+/** Admin-issued temporary PIN (24h). Returned once for the admin to hand over. */
+export async function issueTemporaryPin(
+  profileId: string
+): Promise<{ ok: true; pin: string; expires_at: number } | { ok: false; error: string; code?: string }> {
+  if (!isValidProfileId(profileId)) return { ok: false, error: 'Profile not found.', code: 'not_found' };
+  const col = await profilesCol();
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) return { ok: false, error: 'Profile not found.', code: 'not_found' };
+  let pin = '';
+  for (let i = 0; i < 4; i += 1) pin += String(crypto.randomInt(0, 10));
+  const saltHex = crypto.randomBytes(16).toString('hex');
+  const expiresAt = Date.now() + TEMP_PIN_TTL_MS;
+  await col.updateOne(
+    { profile_id: profileId },
+    {
+      $set: {
+        pin_salt: saltHex,
+        pin_hash: hashPin(pin, saltHex),
+        failed_attempts: 0,
+        locked_until: 0,
+        must_change_pin: true,
+        temp_pin_expires_at: expiresAt,
+        recover_failed_attempts: 0,
+        recover_locked_until: null,
+      },
+      $inc: { token_version: 1 },
+    }
+  );
+  return { ok: true, pin, expires_at: expiresAt };
 }
 
 export async function touchProfileLastScan(profileId: string, isoDate: string | null): Promise<void> {
@@ -421,4 +674,19 @@ export async function deleteProfile(profileId: string): Promise<boolean> {
 export function profileHistoryFile(_profileId: string): string {
   // Stub kept for backward compatibility — MongoDB replaces file storage.
   return '';
+}
+
+/** Recovery step 1: resolve name+phone to the public question list (generic null on any mismatch). */
+export async function getSecurityQuestionsByNamePhone(nameInput: unknown, phoneInput: unknown): Promise<PublicSecurityQuestion[] | null> {
+  const name = normalizeName(nameInput);
+  const phone = normalizeIndianPhone(phoneInput);
+  if (!name || !phone) return null;
+  const col = await profilesCol();
+  const doc = await col.findOne({ name: { $regex: new RegExp(`^${escapeRegExp(name)}$`, 'i') } });
+  if (!doc) return null;
+  const profile = doc as any as StoredProfile;
+  if (!profile.phone || profile.phone !== phone) return null;
+  const stored = profile.security_questions ?? [];
+  if (stored.length !== 3) return null;
+  return stored.map((q) => ({ question_id: q.question_id, hint: q.hint }));
 }

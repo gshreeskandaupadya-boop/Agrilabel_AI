@@ -34,7 +34,6 @@ import { StatusChip } from './StatusChip';
 
 interface SafetyReportPageProps {
   scan: LabelScanResult | null;
-  scanSource: string | null;
   languageCode: DisplayLanguage;
   initialCropFilter: string;
   readAloudRate: number;
@@ -65,11 +64,12 @@ const ABOUT_FIELDS = [
   'guarantor',
   'expiry_date',
   'npk_grade',
+  'net_weight',
+  'pack_size',
 ];
 
 export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
   scan,
-  scanSource,
   languageCode,
   initialCropFilter,
   readAloudRate,
@@ -509,13 +509,13 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
             <strong>
               {scan.ai_analysis.mode === 'hybrid'
                 ? fill('report_hybrid_scan_template', {
-                    provider: scan.ai_analysis.provider === 'gemini' ? 'Gemini' : 'OpenAI',
+                    provider: scan.ai_analysis.provider === 'gemini' ? 'Gemini' : p('ai_cloud_name'),
                   })
                 : scan.ai_analysis.mode === 'fallback'
                 ? p('report_offline_fallback')
                 : p('report_offline_scan')}
             </strong>
-            <p style={{ margin: '0.2rem 0 0' }}>{scan.ai_analysis.message}</p>
+            <p style={{ margin: '0.2rem 0 0' }}>{scan.ai_analysis.message.replace(/OpenAI/g, p('ai_cloud_name'))}</p>
           </div>
         )}
         {categoryWarning && <div className="alert-amber">{categoryWarning}</div>}
@@ -536,18 +536,6 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
         {renderSection('sec-storage', p('report_sec_storage'), STORAGE_FIELDS)}
         {renderSection('sec-about', p('report_sec_about'), ABOUT_FIELDS)}
 
-        <details className="disclosure" style={{ marginTop: '1.25rem' }}>
-          <summary>{p('report_raw_text')}</summary>
-          <div className="disclosure-body">
-            <p className="muted" style={{ fontSize: '0.88rem' }}>
-              {scanSource || p('report_active_report')} · {p('report_scan_id_label')} <code>{scan.scan_id}</code>
-            </p>
-            <p className="muted" style={{ fontSize: '0.88rem' }}>
-              <strong>{p('report_read_from_label_means')}</strong> {p('status_READ_OK')}
-            </p>
-            <pre className="raw-pre">{scan.raw_ocr_text || p('report_no_raw_text')}</pre>
-          </div>
-        </details>
       </div>
 
       <ReportActions

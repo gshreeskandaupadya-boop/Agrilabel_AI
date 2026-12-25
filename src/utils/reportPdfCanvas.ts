@@ -7,7 +7,7 @@ import {
   ProductCategory,
 } from '../../shared/types';
 import { EvidenceClipResult } from './evidenceClips';
-import { isSyntheticScan, sourceSideLabel } from './resultPresentation';
+import { fieldLocationText, isSyntheticScan, sourceSideLabel } from './resultPresentation';
 
 /**
  * Hindi/Kannada PDF rendering.
@@ -42,7 +42,7 @@ const PDF_GROUPS: Array<{ titleKey: string; fields: string[] }> = [
   },
   {
     titleKey: 'report_sec_crop',
-    fields: ['dose_instruction', 'crops_printed', 'application_method', 'waiting_period'],
+    fields: ['dose_instruction', 'application_method', 'waiting_period'],
   },
   {
     titleKey: 'report_sec_storage',
@@ -50,7 +50,7 @@ const PDF_GROUPS: Array<{ titleKey: string; fields: string[] }> = [
   },
   {
     titleKey: 'report_sec_about',
-    fields: ['active_ingredient', 'composition', 'concentration', 'npk_grade', 'product_identifier', 'manufacturer', 'guarantor', 'expiry_date'],
+    fields: ['active_ingredient', 'composition', 'concentration', 'npk_grade', 'product_identifier', 'manufacturer', 'guarantor', 'expiry_date', 'net_weight', 'pack_size'],
   },
 ];
 
@@ -259,34 +259,26 @@ export async function renderLocalizedReportPdf(
   );
   y += 16;
 
-  // "Check these on the bottle" box (localized)
-  const checkItems = Object.values(scan.fields).filter((f) =>
-    [FieldStatus.CONFLICT, FieldStatus.UNREADABLE, FieldStatus.AMBIGUOUS, FieldStatus.NOT_DETECTED].includes(f.status)
-  );
-  if (checkItems.length > 0) {
-    const itemLines: string[] = [];
-    for (const item of checkItems) {
-      const label = getPhrase(item.field_name, languageCode) === item.field_name
-        ? item.field_name.replace(/_/g, ' ')
-        : getPhrase(item.field_name, languageCode);
-      itemLines.push(`- ${label}: ${p(`status_${item.status}`)}`);
-    }
-    const heading = fill(
-      checkItems.length === 1 ? 'report_check_things_one_template' : 'report_check_things_many_template',
-      { count: String(checkItems.length) }
-    );
-    ctx.font = `400 8.5px ${FONT_STACK}`;
-    const wrapped: string[] = [];
-    for (const ln of itemLines.slice(0, 10)) wrapped.push(...wrapText(ctx, ln, CONTENT_W - 20));
-    if (itemLines.length > 10) wrapped.push(fill('pdf_more_items_template', { count: String(itemLines.length - 10) }));
-    const boxH = 26 + (wrapped.length + 1) * 12;
+  // Missing items: one short localized line naming what the scan did not find.
+  const missingNames = PDF_GROUPS.flatMap((g) => g.fields).filter((fname) => {
+    if (fertilizer && (fname === 'active_ingredient' || fname === 'waiting_period' || fname === 'do_not_mix')) return false;
+    if (fname === 'npk_grade') return false;
+    const st = scan.fields[fname]?.status;
+    return !st || st === FieldStatus.NOT_DETECTED;
+  });
+  if (missingNames.length > 0) {
+    const labels = missingNames.map((fname) => {
+      const label = getPhrase(fname, languageCode);
+      return label === fname ? fname.replace(/_/g, ' ') : label;
+    });
+    const line = fill('pdf_not_found_line_template', { items: labels.join(', ') });
+    ctx.font = `400 9px ${FONT_STACK}`;
+    const wrapped = wrapText(ctx, line, CONTENT_W - 20);
+    const boxH = 14 + wrapped.length * 12;
     ensureSpace(boxH + 10);
     roundedBox(MARGIN, y, CONTENT_W, boxH, '#fff4d6', '#d49a00');
     ctx.fillStyle = '#8a4b00';
-    ctx.font = `700 10px ${FONT_STACK}`;
-    ctx.fillText(heading, MARGIN + 10, y + 15);
-    ctx.font = `400 8.5px ${FONT_STACK}`;
-    drawLines(wrapped, MARGIN + 10, y + 29, 12);
+    drawLines(wrapped, MARGIN + 10, y + 15, 12);
     y += boxH + 12;
   }
 
@@ -294,7 +286,11 @@ export async function renderLocalizedReportPdf(
     const f = scan.fields[fname];
     if (f?.status === FieldStatus.NOT_APPLICABLE) return false;
     if (fertilizer && (fname === 'active_ingredient' || fname === 'waiting_period' || fname === 'do_not_mix')) return false;
-    if (!fertilizer && fname === 'npk_grade') return false;
+    if (fname === 'npk_grade') {
+      // Shown only when a grade was actually printed and read; never calculated.
+      const nf = scan.fields[fname];
+      return Boolean(nf && (nf.status === FieldStatus.READ_OK || nf.status === FieldStatus.CONFLICT || (nf.status === FieldStatus.AMBIGUOUS && nf.candidate_values.length > 0)));
+    }
     return true;
   };
 
@@ -345,13 +341,7 @@ export async function renderLocalizedReportPdf(
         : p('status_NOT_DETECTED');
       const quoteStr = field?.source_quotation ? `"${field.source_quotation}"` : '';
 
-      const clip = !synthetic && !isConflict ? clips[fname] : undefined;
-      const hasClip = Boolean(clip && clip.dataUrl.startsWith('data:image/'));
-      const clipTargetW = COL_VALUE_W - 14;
-      const clipTargetH = hasClip
-        ? Math.min(54, Math.max(20, Math.round((clip!.height / Math.max(1, clip!.width)) * clipTargetW)))
-        : 0;
-
+      // No label image crops in the PDF; locations are printed as text.
       const extraRule =
         fname === 'dose_instruction'
           ? p('dose_warning')
@@ -364,7 +354,7 @@ export async function renderLocalizedReportPdf(
       ctx.font = isDose ? `400 9px ${FONT_STACK}` : `600 9px ${FONT_STACK}`;
       const valLines = wrapText(ctx, valueStr, COL_VALUE_W - 14).slice(0, 38);
       const quoteLines =
-        !hasClip && quoteStr && quoteStr !== `"${valueStr}"`
+        fname !== 'dose_instruction' && quoteStr && quoteStr !== `"${valueStr}"`
           ? wrapText(ctx, quoteStr, COL_VALUE_W - 14).slice(0, 8)
           : [];
       const extraLines = extraRule ? wrapText(ctx, extraRule, COL_VALUE_W - 14) : [];
@@ -379,14 +369,13 @@ export async function renderLocalizedReportPdf(
       ctx.font = `400 8px ${FONT_STACK}`;
       const srcLines = wrapText(
         ctx,
-        sourceSideLabel(scan, field?.source_image_id, field?.source_page, languageCode),
+        fieldLocationText(scan, field ?? null, languageCode),
         COL_STATUS_W - 12
       );
 
       const valueColH =
         10 +
         valLines.length * 10.5 +
-        (hasClip ? clipTargetH + 6 : 0) +
         (quoteLines.length ? quoteLines.length * 9.5 + 4 : 0) +
         (extraLines.length ? extraLines.length * 9.5 + 4 : 0) +
         candH;
@@ -428,15 +417,7 @@ export async function renderLocalizedReportPdf(
       drawLines(valLines, MARGIN + COL_FIELD_W + 7, vy, 10.5);
       vy += valLines.length * 10.5;
 
-      if (hasClip && clip) {
-        try {
-          const img = await loadImage(clip.dataUrl);
-          ctx.drawImage(img, MARGIN + COL_FIELD_W + 7, vy, clipTargetW, clipTargetH);
-          vy += clipTargetH + 5;
-        } catch {
-          // Skip invalid clip safely
-        }
-      } else if (quoteLines.length) {
+      if (quoteLines.length) {
         ctx.font = `italic 400 8px ${FONT_STACK}`;
         ctx.fillStyle = '#4d5e55';
         drawLines(quoteLines, MARGIN + COL_FIELD_W + 7, vy + 2, 9.5);
@@ -487,14 +468,6 @@ export async function renderLocalizedReportPdf(
     }
     y += 12;
   }
-
-  // Tail note (localized; review-status note stays as generated)
-  ctx.font = `400 8px ${FONT_STACK}`;
-  ctx.fillStyle = '#4d5e55';
-  const tailText = `${p('report_read_from_label_means')} ${p('status_READ_OK')}`;
-  const tailLines = wrapText(ctx, tailText, CONTENT_W);
-  ensureSpace(tailLines.length * 10 + 12);
-  drawLines(tailLines, MARGIN, y + 10, 10);
 
   // Footers with accurate page numbers now that pagination is known
   const totalPages = pages.length;

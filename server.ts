@@ -6,7 +6,7 @@ import cors from 'cors';
 import multer from 'multer';
 import { aiHealthSnapshot, testAI } from "./server/aiClient.js";
 import { assistScan } from "./server/hybridVision.js";
-import { answerWithAI } from "./server/openaiQa.js";
+import { answerWithAI } from "./server/geminiQa.js";
 import { createServer as createViteServer } from 'vite';
 import {
   LabelScanResult,
@@ -49,6 +49,13 @@ import {
   verifyProfileByName,
   verifyProfilePin,
   WRONG_NAME_OR_PIN,
+  recoverProfilePin,
+  getSecurityQuestionsByNamePhone,
+  getSecurityQuestionsForProfile,
+  updateProfileSecurityQuestions,
+  issueTemporaryPin,
+  getProfileTokenVersion,
+  profileNeedsCompletionById,
 } from './server/profileStore.js';
 import {
   authenticateAdmin,
@@ -230,6 +237,24 @@ async function startServer() {
     res.json({ status: 'ok', ai_provider: ai.configured ? ai.provider : 'none', ai });
   });
 
+  async function profileToken(profileId: string): Promise<string> {
+    return signToken({ sub: profileId, role: 'profile', tv: await getProfileTokenVersion(profileId) });
+  }
+
+  // Profiles missing email/phone/security questions (or on a temporary PIN)
+  // may only use the profile-update routes until setup is complete.
+  async function requireCompleteProfile(req: any, res: any, next: any) {
+    if (req.authUser?.role !== 'profile') return next();
+    try {
+      if (await profileNeedsCompletionById(req.authUser.sub)) {
+        return res.status(403).json({ error: 'Finish setting up your profile first.', code: 'completion_required' });
+      }
+    } catch {
+      return res.status(403).json({ error: 'Finish setting up your profile first.', code: 'completion_required' });
+    }
+    return next();
+  }
+
   // ---- Auth routes (no auth required) ----
   app.post('/api/session/guest', (_req, res) => {
     res.json({ token: signToken({ sub: 'guest-' + randomUUID(), role: 'guest' }) });
@@ -255,13 +280,14 @@ async function startServer() {
       email: req.body?.email,
       phone: req.body?.phone,
       language: req.body?.language,
+      security_questions: req.body?.security_questions,
     });
     if (!result.ok) {
       return res.status(400).json({ error: result.error, code: result.code });
     }
     return res.status(201).json({
       profile: result.profile,
-      token: signToken({ sub: result.profile.profile_id, role: 'profile' }),
+      token: await profileToken(result.profile.profile_id),
     });
   });
 
@@ -290,7 +316,7 @@ async function startServer() {
     }
     return res.json({
       profile: result.profile,
-      token: signToken({ sub: result.profile.profile_id, role: 'profile' }),
+      token: await profileToken(result.profile.profile_id),
     });
   });
 
@@ -313,7 +339,7 @@ async function startServer() {
         locked_seconds: result.locked_seconds,
       });
     }
-    return res.json({ profile: result.profile });
+    return res.json({ profile: result.profile, token: await profileToken(profileId) });
   });
 
   app.patch('/api/profiles/:profileId/language', requireAuth, ownProfile, async (req, res) => {
@@ -325,13 +351,14 @@ async function startServer() {
     return res.json({ profile: updated });
   });
 
-  // Add email/phone to an older profile after sign-in (no PIN needed;
-  // the signed token already proves this is the owner's session).
+  // Add/correct email/phone after sign-in. The present PIN is required and
+  // checked on the server (with the usual attempt limits).
   app.patch('/api/profiles/:profileId/contact', requireAuth, ownProfile, async (req, res) => {
     const profileId = String(req.params.profileId);
-    const result = await updateProfileContact(profileId, req.body?.email, req.body?.phone);
+    const result = await updateProfileContact(profileId, req.body?.email, req.body?.phone, req.body?.pin ?? req.body?.current_pin);
     if (!result.ok) {
-      return res.status(result.code === 'not_found' ? 404 : 400).json({ error: result.error, code: result.code });
+      const status = result.code === 'not_found' ? 404 : result.code === 'locked' ? 429 : result.code === 'wrong_pin' ? 401 : 400;
+      return res.status(status).json({ error: result.error, code: result.code, locked_seconds: result.locked_seconds });
     }
     return res.json({ profile: result.profile });
   });
@@ -344,6 +371,7 @@ async function startServer() {
       name: req.body?.name,
       email: req.body?.email,
       phone: req.body?.phone,
+      security_questions: req.body?.security_questions,
     });
     if (!result.ok) {
       const status =
@@ -357,6 +385,63 @@ async function startServer() {
       return res.status(status).json({ error: result.error, code: result.code, locked_seconds: result.locked_seconds });
     }
     return res.json({ profile: result.profile });
+  });
+
+  app.get('/api/profiles/:profileId/security-questions', requireAuth, ownProfile, async (req, res) => {
+    const profileId = String(req.params.profileId);
+    const questions = await getSecurityQuestionsForProfile(profileId);
+    if (!questions) return res.status(404).json({ error: 'Security questions are not set for this profile.' });
+    return res.json({ questions });
+  });
+
+  app.patch('/api/profiles/:profileId/security-questions', requireAuth, ownProfile, async (req, res) => {
+    const profileId = String(req.params.profileId);
+    const result = await updateProfileSecurityQuestions(profileId, req.body?.pin ?? req.body?.current_pin, req.body?.security_questions);
+    if (!result.ok) {
+      const status = result.code === 'locked' ? 429 : result.code === 'not_found' ? 404 : result.code === 'wrong_pin' ? 401 : 400;
+      return res.status(status).json({ error: result.error, code: result.code, locked_seconds: result.locked_seconds });
+    }
+    return res.json({ profile: result.profile });
+  });
+
+  // Forgot-PIN recovery step 1: name + phone -> security questions (generic errors).
+  app.post('/api/auth/recover/start', rateLimitByIp(10, 60_000), async (req, res) => {
+    const questions = await getSecurityQuestionsByNamePhone(req.body?.name, req.body?.phone);
+    if (!questions) {
+      return res.status(401).json({ error: 'Details did not match.', code: 'recovery_mismatch' });
+    }
+    return res.json({ questions });
+  });
+
+  // Forgot-PIN recovery step 2: 2 of 3 answers correct -> new PIN; old sessions signed out.
+  app.post('/api/auth/recover', rateLimitByIp(10, 60_000), async (req, res) => {
+    const result = await recoverProfilePin({
+      name: req.body?.name,
+      phone: req.body?.phone,
+      answers: req.body?.answers,
+      new_pin: req.body?.new_pin,
+    });
+    if (!result.ok) {
+      const status = result.code === 'recover_locked' ? 429 : result.code === 'invalid_pin' ? 400 : 401;
+      return res.status(status).json({
+        error: result.error,
+        code: result.code,
+        locked_seconds: result.locked_seconds,
+        show_hints: result.show_hints,
+        questions: result.questions,
+      });
+    }
+    return res.json({ recovered: true });
+  });
+
+  // Admin: issue a 24h temporary PIN (must be changed at next sign-in).
+  app.post('/api/admin/profiles/:profileId/temp-pin', requireAuth, adminOnly, async (req, res) => {
+    const profileId = String(req.params.profileId);
+    const result = await issueTemporaryPin(profileId);
+    if (!result.ok) {
+      return res.status(result.code === 'not_found' ? 404 : 400).json({ error: result.error, code: result.code });
+    }
+    return res.json({ pin: result.pin, expires_at: result.expires_at });
   });
 
   app.delete('/api/profiles/:profileId', requireAuth, ownProfile, async (req, res) => {
@@ -385,7 +470,7 @@ async function startServer() {
     res.json(diag);
   });
 
-  app.post('/api/preview', requireAuth, upload.single('file'), async (req, res) => {
+  app.post('/api/preview', requireAuth, requireCompleteProfile, upload.single('file'), async (req, res) => {
     try {
       const file = req.file;
       if (!file) {
@@ -414,7 +499,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/demo', requireAuth, (req, res) => {
+  app.post('/api/demo', requireAuth, requireCompleteProfile, (req, res) => {
     const categoryRaw = String(req.body?.category || 'pesticide').toLowerCase();
     const category =
       categoryRaw === 'fertilizer' ? ProductCategory.FERTILIZER : ProductCategory.PESTICIDE;
@@ -434,6 +519,7 @@ async function startServer() {
   app.post(
     '/api/scan',
     requireAuth,
+    requireCompleteProfile,
     uploadSizeGate(MAX_SCAN_REQUEST_BYTES),
     scanSlotGate,
     upload.fields([
@@ -547,7 +633,7 @@ async function startServer() {
     }
   );
 
-  app.post('/api/qa', requireAuth, async (req, res) => {
+  app.post('/api/qa', requireAuth, requireCompleteProfile, async (req, res) => {
     const scope = await resolveProfileScope(req);
     const question = String(req.body?.question ?? '');
     const supplied = req.body?.scan as LabelScanResult | undefined;
@@ -565,7 +651,7 @@ async function startServer() {
     return res.json(answer);
   });
 
-  app.get('/api/history', requireAuth, async (req, res) => {
+  app.get('/api/history', requireAuth, requireCompleteProfile, async (req, res) => {
     const scope = await resolveProfileScope(req);
     if (scope.mode === 'guest') {
       return res.json({ entries: [] });
@@ -583,7 +669,7 @@ async function startServer() {
     return res.json({ entries });
   });
 
-  app.post('/api/history', requireAuth, async (req, res) => {
+  app.post('/api/history', requireAuth, requireCompleteProfile, async (req, res) => {
     const scope = await resolveProfileScope(req);
     if (scope.mode === 'guest') {
       return res.status(403).json({ error: 'Guest reports are temporary and are not saved.' });
@@ -596,7 +682,7 @@ async function startServer() {
     return res.json({ entry });
   });
 
-  app.get('/api/history/:scanId', requireAuth, async (req, res) => {
+  app.get('/api/history/:scanId', requireAuth, requireCompleteProfile, async (req, res) => {
     const scope = await resolveProfileScope(req);
     if (scope.mode === 'guest') {
       return res.status(404).json({ error: 'Guest reports are not persisted.' });
@@ -609,7 +695,7 @@ async function startServer() {
     return res.json(loaded);
   });
 
-  app.delete('/api/history/:scanId/qa', requireAuth, async (req, res) => {
+  app.delete('/api/history/:scanId/qa', requireAuth, requireCompleteProfile, async (req, res) => {
     const scope = await resolveProfileScope(req);
     const scanId = String(req.params.scanId);
     if (scope.mode !== 'guest') {
@@ -618,7 +704,7 @@ async function startServer() {
     return res.json({ ok: true });
   });
 
-  app.delete('/api/history/:scanId', requireAuth, async (req, res) => {
+  app.delete('/api/history/:scanId', requireAuth, requireCompleteProfile, async (req, res) => {
     const scope = await resolveProfileScope(req);
     const scanId = String(req.params.scanId);
     if (scope.mode === 'guest') {
@@ -630,7 +716,7 @@ async function startServer() {
     return res.json({ deleted });
   });
 
-  app.delete('/api/history', requireAuth, async (req, res) => {
+  app.delete('/api/history', requireAuth, requireCompleteProfile, async (req, res) => {
     const scope = await resolveProfileScope(req);
     if (scope.mode === 'guest') {
       return res.json({ deleted: 0 });

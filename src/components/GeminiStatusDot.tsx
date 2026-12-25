@@ -18,7 +18,6 @@ const CHECKING_POLL_MS = 4_000;
 const MAX_POLL_MS = 120_000;
 
 function providerName(provider: string | undefined, p: (k: string) => string): string {
-  if (provider === 'openai') return 'OpenAI';
   if (provider === 'gemini') return 'Gemini';
   return p('ai_cloud_name');
 }

@@ -2,7 +2,7 @@
 
 ## Scope and sources inspected
 
-Work was done in the existing `5th_sem_AI_project/AgriLabel_AI` directory. The supplied project specification (`../AI_Project_AgriLabel.docx`) and one-page BIT guidelines (`../OpenAI_projectGuidelines.pdf`) were read. The latter specifies seven academic requirements and three five-mark components. Existing modules and tests were retained. No ZIP or paid service was used.
+Work was done in the existing `5th_sem_AI_project/AgriLabel_AI` directory. The supplied project specification (`../AI_Project_AgriLabel.docx`) and one-page BIT guidelines were read. The latter specifies seven academic requirements and three five-mark components. Existing modules and tests were retained. No ZIP or paid service was used.
 
 ## Detailed changes
 
@@ -39,7 +39,7 @@ Work was done in the existing `5th_sem_AI_project/AgriLabel_AI` directory. The s
 
 - Added the presentation hub, actual and proposed architecture diagrams (the latter explicitly marked not implemented), slide content, script, demo sequence, feature comparison, results summary, screenshot checklist, viva questions and future scope under `docs/presentation/`.
 - Added `docs/guideline_compliance.md` and `docs/LOCALHOST_FINAL_CHECKLIST.md`. The existing AI-use acknowledgement records Arena assistance and labels the old historical assistant claim as unverified. Students must confirm their own actual use and understanding.
-- **No OpenAI API is integrated at runtime.** Local OCR and deterministic rules are a substitute requiring faculty approval. Coding assistance is not runtime model integration. No PowerPoint was created because `python-pptx` was not already installed; PPT-ready content and editable SVGs are provided instead. No fabricated screenshots were produced.
+- **No cloud AI API is integrated at runtime in the Python app.** Local OCR and deterministic rules are a substitute requiring faculty approval. Coding assistance is not runtime model integration. No PowerPoint was created because `python-pptx` was not already installed; PPT-ready content and editable SVGs are provided instead. No fabricated screenshots were produced.
 
 ## Files added
 
@@ -48,7 +48,7 @@ Work was done in the existing `5th_sem_AI_project/AgriLabel_AI` directory. The s
 - `assets/demo/synthetic_label.png`
 - `tests/test_presentation_mvp.py`
 - `docs/LOCALHOST_FINAL_CHECKLIST.md`, `docs/guideline_compliance.md`, `docs/PRESENTATION_MVP_REPORT.md`
-- `docs/presentation/architecture.svg`, `proposed_openai_architecture.svg`, `ppt_content.md`, `speaker_script.md`, `demo_script.md`, `results_summary.md`, `feature_comparison.csv`, `screenshot_checklist.md`, `viva_questions.md`, `future_scope.md`, `screenshots/README.md`
+- `docs/presentation/architecture.svg`, `ppt_content.md`, `speaker_script.md`, `demo_script.md`, `results_summary.md`, `feature_comparison.csv`, `screenshot_checklist.md`, `viva_questions.md`, `future_scope.md`, `screenshots/README.md`
 
 ## Files modified
 

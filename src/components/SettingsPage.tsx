@@ -4,6 +4,8 @@ import { DisplayLanguage, OCRDiagnostic, ProfileSummary } from '../../shared/typ
 import { TtsDiagnostics } from '../utils/tts';
 import { HazardIcon, HelpIcon, LogoutIcon } from './Icons';
 import { ModalSheet } from './ModalSheet';
+import { SecurityQuestionsFields, SecurityQuestionEntry, defaultSecurityQuestionEntries } from './SecurityQuestionsFields';
+import { validateSecurityQuestionInputs } from '../../shared/securityQuestions';
 import { PinInput } from './PinInput';
 import { isValidEmail, isValidIndianPhone, normalizeEmail, normalizeIndianPhone } from '../../shared/contact';
 
@@ -72,6 +74,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [curPin, setCurPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [pinMsg, setPinMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [securityOpen, setSecurityOpen] = useState(false);
+  const [securityPin, setSecurityPin] = useState('');
+  const [securityQuestions, setSecurityQuestions] = useState<SecurityQuestionEntry[]>(defaultSecurityQuestionEntries());
+  const [securityMsg, setSecurityMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [adminProfileId, setAdminProfileId] = useState('');
+  const [adminTempResult, setAdminTempResult] = useState<string | null>(null);
+  const [adminTempBusy, setAdminTempBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
 
@@ -93,6 +103,39 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setCurPin('');
     setNewPin('');
     window.setTimeout(() => setPinModalOpen(false), 700);
+  };
+
+  const handleSaveSecurityQuestions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile || securityBusy || securityPin.length !== 4) return;
+    if (!validateSecurityQuestionInputs(securityQuestions).ok) {
+      setSecurityMsg({ ok: false, text: p('sq_invalid') });
+      return;
+    }
+    setSecurityBusy(true);
+    setSecurityMsg(null);
+    try {
+      const resp = await fetch(`/api/profiles/${encodeURIComponent(profile.profile_id)}/security-questions`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: securityPin, security_questions: securityQuestions }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setSecurityMsg({
+          ok: false,
+          text: data.code?.startsWith?.('invalid_') || data.code === 'hint_contains_answer' ? p('sq_invalid') : data.error || p('settings_could_not_update_pin'),
+        });
+        return;
+      }
+      setSecurityMsg({ ok: true, text: p('settings_details_updated') });
+      onProfileUpdated?.(data.profile as ProfileSummary);
+      window.setTimeout(() => setSecurityOpen(false), 700);
+    } catch {
+      setSecurityMsg({ ok: false, text: p('settings_could_not_update_pin') });
+    } finally {
+      setSecurityBusy(false);
+    }
   };
 
   const handleSaveDetails = async (e: React.FormEvent) => {
@@ -320,6 +363,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
             <div className="settings-row">
               <div className="settings-row-info">
+                <strong>{p('settings_change_security')}</strong>
+                <small>{p('settings_security_note')}</small>
+              </div>
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => {
+                  setSecurityMsg(null);
+                  setSecurityPin('');
+                  setSecurityQuestions(defaultSecurityQuestionEntries());
+                  setSecurityOpen(true);
+                }}
+              >
+                {p('settings_change_security')}
+              </button>
+            </div>
+
+            <div className="settings-row">
+              <div className="settings-row-info">
                 <strong>{p('settings_change_details')}</strong>
                 <small>{p('settings_details_note')}</small>
               </div>
@@ -399,6 +461,54 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <button type="button" className="btn btn-small" onClick={onRefreshDiagnostics}>
                 {p('settings_refresh_ocr')}
               </button>
+            </div>
+
+            <div style={{ borderTop: '1px solid var(--border, #ddd)', paddingTop: '0.9rem' }}>
+              <strong>{p('admin_temp_pin_heading')}</strong>
+              <label className="field-label" htmlFor="admin-temp-profile-id">
+                {p('admin_profile_id_label')}
+              </label>
+              <input
+                id="admin-temp-profile-id"
+                type="text"
+                className="text-input"
+                value={adminProfileId}
+                onChange={(e) => setAdminProfileId(e.target.value)}
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                className="btn btn-small"
+                disabled={adminTempBusy || !adminProfileId.trim()}
+                onClick={async () => {
+                  setAdminTempBusy(true);
+                  setAdminTempResult(null);
+                  try {
+                    const resp = await fetch(`/api/admin/profiles/${encodeURIComponent(adminProfileId.trim())}/temp-pin`, { method: 'POST' });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok) {
+                      setAdminTempResult(data.error || 'Could not issue a temporary PIN.');
+                      return;
+                    }
+                    setAdminTempResult(
+                      p('admin_temp_pin_shown_template')
+                        .replace('{pin}', String(data.pin))
+                        .replace('{date}', new Date(Number(data.expires_at)).toLocaleString())
+                    );
+                  } catch {
+                    setAdminTempResult('Could not reach the server.');
+                  } finally {
+                    setAdminTempBusy(false);
+                  }
+                }}
+              >
+                {p('admin_temp_pin_btn')}
+              </button>
+              {adminTempResult && (
+                <p className="muted" role="status" style={{ marginTop: '0.6rem' }}>
+                  {adminTempResult}
+                </p>
+              )}
             </div>
 
           </div>
@@ -499,8 +609,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div className="err-inline" role="alert"><HazardIcon size={16} /><span>{p('profile_phone_invalid')}</span></div>
             )}
 
-            <small style={{ marginTop: '0.65rem' }}>{p('profile_contact_why_note')}</small>
-
             {detMsg && (
               <div className={detMsg.ok ? 'alert-slate' : 'err-inline'} role="alert" style={{ marginTop: '0.5rem' }}>
                 {!detMsg.ok && <HazardIcon size={16} />}
@@ -512,6 +620,38 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               type="submit"
               className="btn btn-primary btn-wide"
               disabled={detBusy || detPin.length !== 4 || !detName.trim() || !isValidEmail(detEmail) || !isValidIndianPhone(detPhone)}
+              style={{ marginTop: '0.75rem' }}
+            >
+              {p('profile_save_details_btn')}
+            </button>
+          </form>
+        </ModalSheet>
+      )}
+
+      {securityOpen && profile && (
+        <ModalSheet title={p('settings_change_security')} onClose={() => setSecurityOpen(false)} languageCode={languageCode}>
+          <form onSubmit={(e) => void handleSaveSecurityQuestions(e)}>
+            <p className="muted" style={{ marginTop: 0 }}>{p('settings_security_note')}</p>
+            <SecurityQuestionsFields
+              languageCode={languageCode}
+              value={securityQuestions}
+              onChange={setSecurityQuestions}
+              idPrefix="settings-sq"
+            />
+            <label className="field-label" htmlFor="settings-sq-pin-0">
+              {p('settings_current_pin')}
+            </label>
+            <PinInput idPrefix="settings-sq-pin" value={securityPin} onChange={setSecurityPin} ariaLabelPrefix={p('settings_current_pin_digit')} languageCode={languageCode} />
+            {securityMsg && (
+              <div className={securityMsg.ok ? 'alert-slate' : 'err-inline'} role="alert" style={{ marginTop: '0.5rem' }}>
+                {!securityMsg.ok && <HazardIcon size={16} />}
+                <span>{securityMsg.text}</span>
+              </div>
+            )}
+            <button
+              type="submit"
+              className="btn btn-primary btn-wide"
+              disabled={securityBusy || securityPin.length !== 4 || !validateSecurityQuestionInputs(securityQuestions).ok}
               style={{ marginTop: '0.75rem' }}
             >
               {p('profile_save_details_btn')}

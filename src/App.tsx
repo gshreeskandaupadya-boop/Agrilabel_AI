@@ -133,7 +133,6 @@ export function App() {
   // Screen 19: End session modal
   const [endSessionOpen, setEndSessionOpen] = useState(false);
   // Older profiles prompt once per sign-in for missing email/phone.
-  const [contactPromptOpen, setContactPromptOpen] = useState(false);
 
   const activeScanIdRef = useRef<string | null>(null);
   activeScanIdRef.current = scanResult?.scan_id ?? null;
@@ -221,7 +220,6 @@ export function App() {
   };
 
   const clearSessionData = () => {
-    setContactPromptOpen(false);
     stopOfflineSpeech();
     setScanResult(null);
     setThumbnails({});
@@ -236,12 +234,6 @@ export function App() {
   const enterApp = (profile: ProfileSummary | null) => {
     clearSessionData();
     setActiveProfile(profile);
-    if (
-      profile &&
-      (!(profile.has_email ?? Boolean(profile.email)) || !(profile.has_phone ?? Boolean(profile.phone)))
-    ) {
-      setContactPromptOpen(true);
-    }
     if (profile) {
       setLanguageCode(profile.language);
     }
@@ -279,7 +271,6 @@ export function App() {
     setScanResult({ ...data.scan, language: languageCode });
     setThumbnails({}); // Photos are never saved
     setCategory(data.scan.product_category);
-    setScanSource(appP('source_reopened_history'));
     setQaHistory(data.qaHistory ?? []);
     setPdfDownloadedForScan(true); // Already saved report
     setRoute('report');
@@ -484,7 +475,6 @@ export function App() {
             <SafetyReportPage
               key={scanResult?.scan_id || 'empty'}
               scan={scanResult}
-              scanSource={scanSource}
               languageCode={languageCode}
               initialCropFilter={cropHint}
               readAloudRate={readAloudRate}
@@ -586,15 +576,14 @@ export function App() {
 
       <MobileBottomTabs route={route} languageCode={languageCode} onNavigate={setRoute} />
 
-      {contactPromptOpen && activeProfile && (
+      {/* Forced completion: profiles missing email/phone/security questions
+          (or on a temporary PIN) must finish setup or log out. */}
+      {activeProfile?.needs_completion && (
         <ContactDetailsPrompt
           languageCode={languageCode}
           profile={activeProfile}
-          onSaved={(updated) => {
-            setActiveProfile(updated);
-            setContactPromptOpen(false);
-          }}
-          onLater={() => setContactPromptOpen(false)}
+          onSaved={(updated) => setActiveProfile(updated)}
+          onLogout={confirmEndSession}
         />
       )}
 

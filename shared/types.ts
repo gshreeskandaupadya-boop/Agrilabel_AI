@@ -162,6 +162,20 @@ export interface CandidateValue {
   ocr_confidence?: number | null;
 }
 
+/**
+ * Where a value sits on the scanned label, computed on the server from
+ * OCR/text-layer word coordinates and nearby printed headings. Never
+ * produced by the cloud model. `heading` is printed label text kept
+ * verbatim; surrounding location words are translated for display.
+ */
+export interface FieldLocation {
+  page: number;
+  column?: 'left' | 'center' | 'right';
+  vertical?: 'top' | 'middle' | 'bottom';
+  heading?: string;
+  relation?: 'under' | 'next_to';
+}
+
 export interface ExtractedField {
   field_name: string;
   value: string | null;
@@ -175,6 +189,8 @@ export interface ExtractedField {
   validation_notes: string[];
   candidate_values: CandidateValue[];
   recommended_action: string;
+  /** Server-computed label location (page/column/heading). Absent on old saved scans. */
+  location?: FieldLocation;
 }
 
 export interface LabelScanResult {
@@ -290,6 +306,11 @@ export interface ProfileSummary {
   phone?: string | null;
   has_email?: boolean;
   has_phone?: boolean;
+  has_security_questions?: boolean;
+  /** True when email/phone/security questions are missing or a temporary PIN must be changed. */
+  needs_completion?: boolean;
+  must_change_pin?: boolean;
+  temp_pin_expires_at?: number | null;
 }
 
 export interface ScanApiResponse {

@@ -1,4 +1,4 @@
-> **Current verification:** Existing later-stage modules are preserved but not certified; see `stage_01_report.md` and `feature_tracker.md`. The original specification’s OpenAI architecture has been replaced by local tools; teacher approval is required.
+> **Current verification:** Existing later-stage modules are preserved but not certified; see `stage_01_report.md` and `feature_tracker.md`. The original specification’s cloud-AI architecture has been replaced by local tools in the Python app; teacher approval is required.
 
 # AgriLabel AI — System Architecture
 
@@ -52,4 +52,4 @@ Preprocessing is grayscale, resize, CLAHE contrast, bilateral denoising and mild
 
 The primary app scan path uses the sequential OCR workspace (`scan_ocr`) followed by `agrilabel/presentation.py`: page-scoped deterministic extraction, source checks, word-evidence association, validation and conflict merging into a report. The legacy batch `run_label_scan` module remains in the repository for compatibility/tests but is not the primary UI path. Source images are held in session as thumbnails only after a successful report. The synthetic demo calls the same extraction/validation bridge on explicitly pre-transcribed text; OCR is bypassed and no OCR boxes or confidence are created. The report and Q&A remain heuristic, not independently validated.
 
-The UI saves optional history in a private temporary SQLite database per Streamlit session; the database contains extracted text but not photos and is removed when the temporary directory is cleaned up. Exports are needed for persistence. This differs from the old persistent shared database workflow. No OpenAI runtime integration is implemented; faculty approval for the local substitute remains pending.
+The UI saves optional history in a private temporary SQLite database per Streamlit session; the database contains extracted text but not photos and is removed when the temporary directory is cleaned up. Exports are needed for persistence. This differs from the old persistent shared database workflow. No cloud runtime integration is implemented in the Python app; faculty approval for the local substitute remains pending.
