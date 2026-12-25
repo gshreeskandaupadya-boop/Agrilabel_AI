@@ -26,6 +26,7 @@ import {
   stopOfflineSpeech,
 } from '../utils/tts';
 import { isHttpMode } from '../utils/apiMode';
+import { translatedFieldValue } from '../utils/labelTranslation';
 import { CameraIcon } from './Icons';
 import { CheckBox } from './report/CheckBox';
 import { ReportActions } from './report/ReportActions';
@@ -43,6 +44,8 @@ interface SafetyReportPageProps {
   onRunDemo: () => void;
   onGoQa: () => void;
   onDownloadPdf: (clips: Record<string, EvidenceClipResult>) => void;
+  translationLoading?: boolean;
+  onRetryTranslation?: () => void;
 }
 
 const SAFETY_FIELDS = [
@@ -79,6 +82,8 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
   onRunDemo,
   onGoQa,
   onDownloadPdf,
+  translationLoading = false,
+  onRetryTranslation,
 }) => {
   const p = (k: string) => getPhrase(k, languageCode);
   const fill = (k: string, vars: Record<string, string>) => {
@@ -143,6 +148,10 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
     }
     return map;
   }, [scan, languageCode]);
+
+  const translatedFor = (fname: string) => translatedFieldValue(scan, fname, languageCode);
+  const translationStatus =
+    scan && languageCode !== 'en' ? scan.translation_status?.[languageCode] : undefined;
 
   if (!scan) {
     return (
@@ -353,6 +362,82 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
     const isDose = fieldName === 'dose_instruction';
     const isMix = fieldName === 'do_not_mix' || fieldName === 'tank_mixing';
     const isConflict = card.status === FieldStatus.CONFLICT;
+    const translated = translatedFor(fieldName);
+
+    const doseEnglish = card.value ? (
+      <>
+        {(() => {
+          const rows = cropRows(card.value!);
+          if (rows.length > 0) {
+            const filtered = rows.filter((r) => r.crop.toLowerCase().includes(cropFilter.trim().toLowerCase()));
+            return (
+              <>
+                <label className="field-label" htmlFor="report-crop-filter" style={{ marginTop: 0 }}>
+                  {p('report_filter_crop_rows')}
+                </label>
+                <input
+                  id="report-crop-filter"
+                  type="text"
+                  className="text-input"
+                  placeholder={p('report_crop_placeholder')}
+                  value={cropFilter}
+                  onChange={(e) => setCropFilter(e.target.value)}
+                  style={{ maxWidth: '320px' }}
+                />
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="dose-table">
+                    <thead>
+                      <tr>
+                        <th>{p('report_crop_header')}</th>
+                        <th>{p('report_crop_instructions_header')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filtered.map((r) => (
+                        <tr key={r.crop}>
+                          <th scope="row">{r.crop}</th>
+                          <td>{r.instructions.replace(/\n/g, ' ')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {filtered.length === 0 && (
+                  <p className="muted" style={{ marginTop: '0.5rem' }}>
+                    {p('report_no_matching_crop')}
+                  </p>
+                )}
+              </>
+            );
+          }
+          return <pre className="dose-verbatim">{card.value}</pre>;
+        })()}
+        <p className="dose-warning">{p('dose_warning')}</p>
+      </>
+    ) : null;
+
+    const valueEnglish = card.value ? (
+      <>
+        {fieldName === 'first_aid' ? (
+          <div className="aid-grid">
+            {firstAidSections(card.value).map((s, idx) => (
+              <div key={idx} className="aid-item">
+                <strong>{s.title}</strong>
+                <p>{s.text}</p>
+              </div>
+            ))}
+          </div>
+        ) : fieldName === 'composition' ? (
+          <ul className="comp-list">
+            {compositionLines(card.value).map((l, idx) => (
+              <li key={idx}>{l}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="report-val">{card.value}</p>
+        )}
+      </>
+    ) : null;
 
     return (
       <div key={fieldName} id={`field-${fieldName}`} className="report-row">
@@ -381,76 +466,41 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
           </div>
         ) : isDose && card.status === FieldStatus.READ_OK && card.value ? (
           <div className="dose-box">
-            {(() => {
-              const rows = cropRows(card.value);
-              if (rows.length > 0) {
-                const filtered = rows.filter((r) =>
-                  r.crop.toLowerCase().includes(cropFilter.trim().toLowerCase())
-                );
-                return (
-                  <>
-                    <label className="field-label" htmlFor="report-crop-filter" style={{ marginTop: 0 }}>
-                      {p('report_filter_crop_rows')}
-                    </label>
-                    <input
-                      id="report-crop-filter"
-                      type="text"
-                      className="text-input"
-                      placeholder={p('report_crop_placeholder')}
-                      value={cropFilter}
-                      onChange={(e) => setCropFilter(e.target.value)}
-                      style={{ maxWidth: '320px' }}
-                    />
-                    <div style={{ overflowX: 'auto' }}>
-                      <table className="dose-table">
-                        <thead>
-                          <tr>
-                            <th>{p('report_crop_header')}</th>
-                            <th>{p('report_crop_instructions_header')}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {filtered.map((r) => (
-                            <tr key={r.crop}>
-                              <th scope="row">{r.crop}</th>
-                              <td>{r.instructions.replace(/\n/g, ' ')}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    {filtered.length === 0 && (
-                      <p className="muted" style={{ marginTop: '0.5rem' }}>
-                        {p('report_no_matching_crop')}
-                      </p>
-                    )}
-                  </>
-                );
-              }
-              return <pre className="dose-verbatim">{card.value}</pre>;
-            })()}
-            <p className="dose-warning">{p('dose_warning')}</p>
+            {translated ? (
+              <>
+                <div className="report-val" style={{ whiteSpace: 'pre-wrap' }}>{translated}</div>
+                <small className="mt-note">{p('machine_translation_note')}</small>
+                <div className="original-below">
+                  <small className="mt-note">{p('original_text_label')}</small>
+                  {doseEnglish}
+                </div>
+              </>
+            ) : (
+              doseEnglish
+            )}
             {renderEvidenceArea(card)}
           </div>
         ) : card.status === FieldStatus.READ_OK && card.value ? (
           <>
-            {fieldName === 'first_aid' ? (
-              <div className="aid-grid">
-                {firstAidSections(card.value).map((s, idx) => (
-                  <div key={idx} className="aid-item">
-                    <strong>{s.title}</strong>
-                    <p>{s.text}</p>
-                  </div>
-                ))}
-              </div>
-            ) : fieldName === 'composition' ? (
-              <ul className="comp-list">
-                {compositionLines(card.value).map((l, idx) => (
-                  <li key={idx}>{l}</li>
-                ))}
-              </ul>
+            {translated ? (
+              <>
+                {fieldName === 'composition' ? (
+                  <ul className="comp-list">
+                    {compositionLines(translated).map((l, idx) => (
+                      <li key={idx}>{l}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="report-val" style={{ whiteSpace: 'pre-wrap' }}>{translated}</p>
+                )}
+                <small className="mt-note">{p('machine_translation_note')}</small>
+                <div className="original-below">
+                  <small className="mt-note">{p('original_text_label')}</small>
+                  {valueEnglish}
+                </div>
+              </>
             ) : (
-              <p className="report-val">{card.value}</p>
+              valueEnglish
             )}
             {isMix && (
               <small style={{ color: 'var(--amber)', fontWeight: 700, marginBottom: '0.25rem' }}>
@@ -519,8 +569,15 @@ export const SafetyReportPage: React.FC<SafetyReportPageProps> = ({
           </div>
         )}
         {categoryWarning && <div className="alert-amber">{categoryWarning}</div>}
-        {languageCode !== 'en' && (
-          <div className="alert-slate">{p('report_original_not_translated')}</div>
+        {languageCode !== 'en' && (translationLoading || translationStatus === 'unavailable' || translationStatus === 'partial') && (
+          <div className="alert-amber" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            <span>{translationLoading ? p('common_loading') : p('translation_unavailable')}</span>
+            {!translationLoading && onRetryTranslation && (
+              <button type="button" className="btn btn-small" onClick={onRetryTranslation}>
+                {p('translation_retry')}
+              </button>
+            )}
+          </div>
         )}
 
         {/* Check these on the bottle */}

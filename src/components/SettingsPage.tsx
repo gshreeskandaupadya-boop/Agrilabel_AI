@@ -78,6 +78,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [securityPin, setSecurityPin] = useState('');
   const [securityQuestions, setSecurityQuestions] = useState<SecurityQuestionEntry[]>(defaultSecurityQuestionEntries());
   const [securityMsg, setSecurityMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [sqTouched, setSqTouched] = useState(false);
+  const [sqAttempted, setSqAttempted] = useState(false);
   const [securityBusy, setSecurityBusy] = useState(false);
   const [adminProfileId, setAdminProfileId] = useState('');
   const [adminTempResult, setAdminTempResult] = useState<string | null>(null);
@@ -109,7 +111,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     e.preventDefault();
     if (!profile || securityBusy || securityPin.length !== 4) return;
     if (!validateSecurityQuestionInputs(securityQuestions).ok) {
-      setSecurityMsg({ ok: false, text: p('sq_invalid') });
+      setSqAttempted(true);
       return;
     }
     setSecurityBusy(true);
@@ -373,6 +375,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   setSecurityMsg(null);
                   setSecurityPin('');
                   setSecurityQuestions(defaultSecurityQuestionEntries());
+                  setSqTouched(false);
+                  setSqAttempted(false);
                   setSecurityOpen(true);
                 }}
               >
@@ -543,7 +547,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               type="submit"
               className="btn btn-primary btn-wide"
               disabled={curPin.length !== 4 || newPin.length !== 4}
-              style={{ marginTop: '0.75rem' }}
             >
               {p('settings_save_new_pin')}
             </button>
@@ -620,7 +623,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               type="submit"
               className="btn btn-primary btn-wide"
               disabled={detBusy || detPin.length !== 4 || !detName.trim() || !isValidEmail(detEmail) || !isValidIndianPhone(detPhone)}
-              style={{ marginTop: '0.75rem' }}
             >
               {p('profile_save_details_btn')}
             </button>
@@ -637,7 +639,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               value={securityQuestions}
               onChange={setSecurityQuestions}
               idPrefix="settings-sq"
+              onFieldBlur={() => setSqTouched(true)}
             />
+            {(sqTouched || sqAttempted) && !validateSecurityQuestionInputs(securityQuestions).ok && (
+              <div className="err-inline" role="alert">
+                <HazardIcon size={16} />
+                <span>{p('sq_invalid')}</span>
+              </div>
+            )}
             <label className="field-label" htmlFor="settings-sq-pin-0">
               {p('settings_current_pin')}
             </label>
@@ -652,7 +661,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               type="submit"
               className="btn btn-primary btn-wide"
               disabled={securityBusy || securityPin.length !== 4 || !validateSecurityQuestionInputs(securityQuestions).ok}
-              style={{ marginTop: '0.75rem' }}
             >
               {p('profile_save_details_btn')}
             </button>

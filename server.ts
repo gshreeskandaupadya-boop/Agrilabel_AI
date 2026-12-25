@@ -36,7 +36,9 @@ import {
   searchScanHistory,
   syncPush,
   syncPull,
+  saveScanTranslations,
 } from './server/historyStore.js';
+import { TRANSLATABLE_FIELDS, translateLabelTexts } from './server/translate.js';
 import {
   createProfile,
   deleteProfile,
@@ -632,6 +634,46 @@ async function startServer() {
       }
     }
   );
+
+  // Label-value translation (hi/kn). With scan_id, translations are computed
+  // for missing translatable fields and saved with the scan so they are not
+  // requested again. With texts, arbitrary label texts (Ask answers/quotes)
+  // are translated statelessly. Only label text is sent to Gemini.
+  app.post('/api/translate', requireAuth, requireCompleteProfile, rateLimitByIp(10, 60_000), async (req, res) => {
+    const languageRaw = req.body?.language;
+    if (languageRaw !== 'hi' && languageRaw !== 'kn') {
+      return res.status(400).json({ error: 'language must be hi or kn.' });
+    }
+    const language: 'hi' | 'kn' = languageRaw;
+    const scanId = typeof req.body?.scan_id === 'string' ? req.body.scan_id : '';
+    if (scanId) {
+      const scope = await resolveProfileScope(req);
+      const scan = await loadScanById(scanId, scope.profileId);
+      if (!scan) return res.status(404).json({ error: 'Scan not found.' });
+      const existing = scan.translations?.[language] ?? {};
+      const wanted: Record<string, string> = {};
+      for (const fname of TRANSLATABLE_FIELDS) {
+        const value = scan.fields[fname]?.value;
+        if (value && !(fname in existing)) wanted[fname] = value;
+      }
+      const { translations: fresh, failed } = await translateLabelTexts(wanted, language);
+      const merged = { ...existing, ...fresh };
+      const status: 'ok' | 'partial' | 'unavailable' =
+        Object.keys(wanted).length === 0 ? 'ok' : failed.length === 0 ? 'ok' : Object.keys(fresh).length > 0 ? 'partial' : 'unavailable';
+      await saveScanTranslations(scanId, scope.profileId, language, merged, status);
+      return res.json({ language, translations: merged, unavailable_fields: failed, status });
+    }
+    const rawTexts = req.body?.texts;
+    if (!rawTexts || typeof rawTexts !== 'object' || Array.isArray(rawTexts)) {
+      return res.status(400).json({ error: 'Provide scan_id or texts.' });
+    }
+    const texts: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawTexts).slice(0, 40)) {
+      if (typeof v === 'string' && v.trim()) texts[k] = v.slice(0, 4000);
+    }
+    const { translations, failed } = await translateLabelTexts(texts, language);
+    return res.json({ language, translations, unavailable_fields: failed });
+  });
 
   app.post('/api/qa', requireAuth, requireCompleteProfile, async (req, res) => {
     const scope = await resolveProfileScope(req);

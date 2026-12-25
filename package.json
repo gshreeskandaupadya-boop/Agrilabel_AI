@@ -10,7 +10,7 @@
     "start": "tsx server.ts --production",
     "create-admin": "tsx scripts/createAdmin.ts",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/ocr.test.ts tests/gemini.test.ts tests/ui_rebuild.test.ts tests/security.test.ts"
+    "test": "tsx --test tests/ocr.test.ts tests/gemini.test.ts tests/ui_rebuild.test.ts tests/security.test.ts tests/translation.test.ts"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",

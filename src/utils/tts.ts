@@ -139,7 +139,16 @@ export function buildLocalizedSpeechSegments(
       continue;
     }
     if (status === FieldStatus.READ_OK && field?.value) {
-      push(field.value, detectScriptLang(field.value));
+      const translated =
+        languageCode !== 'en' ? scan.translations?.[languageCode]?.[fname] : undefined;
+      if (translated) {
+        // Read the verified translation first, then the exact printed text.
+        push(translated, languageCode);
+        push(p('machine_translation_note'), languageCode);
+        push(field.value, detectScriptLang(field.value));
+      } else {
+        push(field.value, detectScriptLang(field.value));
+      }
       push(p('status_READ_OK'), languageCode);
     }
     if (fname === 'do_not_mix' || fname === 'tank_mixing') {

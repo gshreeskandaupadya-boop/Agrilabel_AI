@@ -195,6 +195,9 @@ export interface ExtractedField {
 
 export interface LabelScanResult {
   ai_analysis?: {mode:"offline"|"hybrid"|"fallback"; model?:string;provider?:string;message:string};
+  /** Verified label-value translations, saved with the scan (never re-requested). */
+  translations?: Partial<Record<'hi' | 'kn', Record<string, string>>>;
+  translation_status?: Partial<Record<'hi' | 'kn', 'ok' | 'partial' | 'unavailable'>>;
   schema_version: string;
   scan_id: string;
   product_category: ProductCategory;

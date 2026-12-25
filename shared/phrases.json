@@ -341,7 +341,6 @@
         "report_hybrid_scan_template": "Hybrid scan — {provider} Vision used",
         "report_offline_fallback": "Cloud reading could not finish — local reading shown",
         "report_offline_scan": "Local reading",
-        "report_original_not_translated": "Original printed text is shown as printed and is never automatically translated.",
         "report_conflict_between_note": "The app does not choose between them. Check the bottle and ask an agri officer.",
         "report_filter_crop_rows": "Filter printed crop rows",
         "report_crop_placeholder": "e.g. Cotton or Maize",
@@ -432,7 +431,7 @@
         "profile_phone_invalid": "Enter a valid 10-digit Indian mobile number.",
         "profile_add_both_btn": "Add both",
         "profile_save_details_btn": "Save details",
-        "settings_change_details": "Change name, email or phone",
+        "settings_change_details": "Edit details",
         "settings_details_title": "Profile details",
         "settings_details_note": "Enter your PIN to change your name, email or phone. Your saved reports stay linked to this profile.",
         "settings_details_updated": "Profile details updated.",
@@ -484,7 +483,13 @@
         "admin_temp_pin_heading": "Temporary PIN",
         "admin_temp_pin_btn": "Give temporary PIN",
         "admin_temp_pin_shown_template": "Temporary PIN: {pin}. It expires at {date}.",
-        "admin_profile_id_label": "Profile ID"
+        "admin_profile_id_label": "Profile ID",
+        "common_next": "Next",
+        "step_of_template": "Step {n} of {total}",
+        "machine_translation_note": "Machine translation. Check the printed label.",
+        "translation_unavailable": "Translation not available",
+        "translation_retry": "Retry translation",
+        "original_text_label": "Printed text (English)"
       },
       "reviewed": false
     },
@@ -828,7 +833,6 @@
         "report_hybrid_scan_template": "हाइब्रिड स्कैन — {provider} Vision का उपयोग हुआ",
         "report_offline_fallback": "क्लाउड पठन पूरा नहीं हुआ — स्थानीय पठन दिखाया गया",
         "report_offline_scan": "स्थानीय पठन",
-        "report_original_not_translated": "मूल मुद्रित पाठ जैसा छपा है वैसा ही दिखाया जाता है और कभी स्वतः अनुवादित नहीं किया जाता।",
         "report_conflict_between_note": "ऐप उनके बीच नहीं चुनता। बोतल जांचें और कृषि अधिकारी से पूछें।",
         "report_filter_crop_rows": "मुद्रित फ़सल पंक्तियाँ फ़िल्टर करें",
         "report_crop_placeholder": "उदाहरण: कपास या मक्का",
@@ -919,7 +923,7 @@
         "profile_phone_invalid": "सही 10 अंकों का भारतीय मोबाइल नंबर डालें।",
         "profile_add_both_btn": "दोनों जोड़ें",
         "profile_save_details_btn": "विवरण सहेजें",
-        "settings_change_details": "नाम, ईमेल या फ़ोन बदलें",
+        "settings_change_details": "विवरण बदलें",
         "settings_details_title": "प्रोफ़ाइल विवरण",
         "settings_details_note": "अपना नाम, ईमेल या फ़ोन बदलने के लिए PIN डालें। आपकी सहेजी रिपोर्ट इसी प्रोफ़ाइल से जुड़ी रहेंगी।",
         "settings_details_updated": "प्रोफ़ाइल विवरण अपडेट हुआ।",
@@ -971,7 +975,13 @@
         "admin_temp_pin_heading": "अस्थायी PIN",
         "admin_temp_pin_btn": "अस्थायी PIN दें",
         "admin_temp_pin_shown_template": "अस्थायी PIN: {pin}। यह {date} पर समाप्त होगा।",
-        "admin_profile_id_label": "प्रोफ़ाइल ID"
+        "admin_profile_id_label": "प्रोफ़ाइल ID",
+        "common_next": "अगला",
+        "step_of_template": "चरण {n} / {total}",
+        "machine_translation_note": "मशीन अनुवाद। छपा लेबल देखकर जाँचें।",
+        "translation_unavailable": "अनुवाद उपलब्ध नहीं है",
+        "translation_retry": "अनुवाद फिर कोशिश करें",
+        "original_text_label": "छपा पाठ (अंग्रेज़ी)"
       },
       "reviewed": false
     },
@@ -1315,7 +1325,6 @@
         "report_hybrid_scan_template": "ಹೈಬ್ರಿಡ್ ಸ್ಕ್ಯಾನ್ — {provider} Vision ಬಳಸಲಾಗಿದೆ",
         "report_offline_fallback": "ಕ್ಲೌಡ್ ಓದು ಮುಗಿಯಲಿಲ್ಲ — ಸ್ಥಳೀಯ ಓದು ತೋರಿಸಲಾಗಿದೆ",
         "report_offline_scan": "ಸ್ಥಳೀಯ ಓದು",
-        "report_original_not_translated": "ಮೂಲ ಮುದ್ರಿತ ಪಠ್ಯವನ್ನು ಮುದ್ರಿತವಾಗಿರುವಂತೆಯೇ ತೋರಿಸಲಾಗುತ್ತದೆ ಮತ್ತು ಎಂದಿಗೂ ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಅನುವಾದಿಸಲಾಗುವುದಿಲ್ಲ.",
         "report_conflict_between_note": "ಆ್ಯಪ್ ಅವುಗಳ ನಡುವೆ ಆಯ್ಕೆ ಮಾಡುವುದಿಲ್ಲ. ಬಾಟಲ್ ಪರಿಶೀಲಿಸಿ ಮತ್ತು ಕೃಷಿ ಅಧಿಕಾರಿಯನ್ನು ಕೇಳಿ.",
         "report_filter_crop_rows": "ಮುದ್ರಿತ ಬೆಳೆ ಸಾಲುಗಳನ್ನು ಫಿಲ್ಟರ್ ಮಾಡಿ",
         "report_crop_placeholder": "ಉದಾ. ಹತ್ತಿ ಅಥವಾ ಮೆಕ್ಕೆಜೋಳ",
@@ -1406,7 +1415,7 @@
         "profile_phone_invalid": "ಸರಿಯಾದ 10 ಅಂಕಿಯ ಭಾರತೀಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯನ್ನು ನಮೂದಿಸಿ.",
         "profile_add_both_btn": "ಎರಡನ್ನೂ ಸೇರಿಸಿ",
         "profile_save_details_btn": "ವಿವರಗಳನ್ನು ಉಳಿಸಿ",
-        "settings_change_details": "ಹೆಸರು, ಇಮೇಲ್ ಅಥವಾ ಫೋನ್ ಬದಲಾಯಿಸಿ",
+        "settings_change_details": "ವಿವರಗಳನ್ನು ಸಂಪಾದಿಸಿ",
         "settings_details_title": "ಪ್ರೊಫೈಲ್ ವಿವರಗಳು",
         "settings_details_note": "ನಿಮ್ಮ ಹೆಸರು, ಇಮೇಲ್ ಅಥವಾ ಫೋನ್ ಬದಲಾಯಿಸಲು ನಿಮ್ಮ PIN ಅನ್ನು ನಮೂದಿಸಿ. ನಿಮ್ಮ ಉಳಿಸಿದ ವರದಿಗಳು ಈ ಪ್ರೊಫೈಲ್‌ಗೆ ಲಿಂಕ್ ಆಗಿರುತ್ತವೆ.",
         "settings_details_updated": "ಪ್ರೊಫೈಲ್ ವಿವರಗಳನ್ನು ನವೀಕರಿಸಲಾಗಿದೆ.",
@@ -1458,7 +1467,13 @@
         "admin_temp_pin_heading": "ತಾತ್ಕಾಲಿಕ PIN",
         "admin_temp_pin_btn": "ತಾತ್ಕಾಲಿಕ PIN ನೀಡಿ",
         "admin_temp_pin_shown_template": "ತಾತ್ಕಾಲಿಕ PIN: {pin}. ಇದು {date} ಕ್ಕೆ ಮುಕ್ತಾಯವಾಗುತ್ತದೆ.",
-        "admin_profile_id_label": "ಪ್ರೊಫೈಲ್ ID"
+        "admin_profile_id_label": "ಪ್ರೊಫೈಲ್ ID",
+        "common_next": "ಮುಂದೆ",
+        "step_of_template": "ಹಂತ {n} / {total}",
+        "machine_translation_note": "ಯಂತ್ರ ಅನುವಾದ. ಮುದ್ರಿತ ಲೇಬಲ್ ಪರಿಶೀಲಿಸಿ.",
+        "translation_unavailable": "ಅನುವಾದ ಲಭ್ಯವಿಲ್ಲ",
+        "translation_retry": "ಅನುವಾದ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ",
+        "original_text_label": "ಮುದ್ರಿತ ಪಠ್ಯ (ಇಂಗ್ಲಿಷ್)"
       },
       "reviewed": false
     }
