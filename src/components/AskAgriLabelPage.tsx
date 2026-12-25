@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   DisplayLanguage,
   LabelScanResult,
@@ -33,26 +33,6 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
   const [question, setQuestion] = useState('');
   const [isAsking, setIsAsking] = useState(false);
   const [error, setError] = useState('');
-  const [useAI, setUseAI] = useState(false);
-  const [aiEnabled, setAiEnabled] = useState(false);
-  const [aiProvider, setAiProvider] = useState('');
-
-  useEffect(() => {
-    let live = true;
-    fetch('/api/health')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (live && d?.ai?.enabled) {
-          setAiEnabled(true);
-          setAiProvider(d.ai.provider === 'gemini' ? 'Gemini' : 'OpenAI');
-        }
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
-
   const p = (k: string) => getPhrase(k, languageCode);
 
   if (!scan) {
@@ -114,7 +94,7 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
           scan,
           scan_id: scan.scan_id,
           ui_language: languageCode,
-          use_ai: aiEnabled && useAI,
+          use_ai: true,
         }),
       });
       if (!resp.ok) throw new Error(p('ask_unable'));
@@ -154,19 +134,6 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
         ))}
       </div>
 
-      {aiEnabled && (
-        <label className="checkbox-row" style={{ marginTop: 0, marginBottom: '0.5rem' }}>
-          <input
-            type="checkbox"
-            checked={useAI}
-            onChange={(e) => setUseAI(e.target.checked)}
-          />
-          <span style={{ fontSize: '0.9rem' }}>
-            {p('ask_use_ai_locator').replace('{provider}', aiProvider)}
-          </span>
-        </label>
-      )}
-
       {error && (
         <div className="alert-danger" role="alert">
           <HazardIcon size={20} />
@@ -196,6 +163,14 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
                   <p style={{ margin: '0.2rem 0 0.45rem', whiteSpace: 'pre-wrap' }}>
                     {item.answer}
                   </p>
+                  {item.ai_mode === 'fallback' && (
+                    <small>
+                      {p('ask_ai_local_fallback_template').replace(
+                        '{provider}',
+                        item.ai_provider === 'openai' ? 'OpenAI' : 'Gemini'
+                      )}
+                    </small>
+                  )}
                   {isDoseRefusal && printedDose && (
                     <div className="dose-box" style={{ margin: '0.5rem 0' }}>
                       <small style={{ color: 'var(--amber)', fontWeight: 700 }}>

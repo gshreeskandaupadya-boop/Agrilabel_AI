@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { DisplayLanguage } from '../shared/types.js';
+import { isValidEmail, isValidIndianPhone, normalizeEmail, normalizeIndianPhone } from '../shared/contact.js';
 import { getDb, ObjectId } from './db.js';
 
 export const MAX_PIN_ATTEMPTS = 5;
@@ -18,6 +19,9 @@ export interface StoredProfile {
   locked_until: number;
   created_at: string;
   last_scan_at: string | null;
+  /** Owner-only contact details; absent on profiles created before this field existed. */
+  email?: string | null;
+  phone?: string | null;
 }
 
 export interface PublicProfile {
@@ -29,6 +33,10 @@ export interface PublicProfile {
   locked_seconds: number;
   created_at: string;
   last_scan_at: string | null;
+  email: string | null;
+  phone: string | null;
+  has_email: boolean;
+  has_phone: boolean;
 }
 
 export type VerifyPinResult =
@@ -61,8 +69,10 @@ function verifyHash(pin: string, saltHex: string, expectedHex: string): boolean 
   return crypto.timingSafeEqual(actual, expected);
 }
 
-function toPublic(p: StoredProfile): PublicProfile {
+function toPublic(p: StoredProfile, includeContact = true): PublicProfile {
   const remainingMs = Math.max(0, (p.locked_until || 0) - Date.now());
+  const email = includeContact ? (p.email ?? null) : null;
+  const phone = includeContact ? (p.phone ?? null) : null;
   return {
     profile_id: p.profile_id,
     name: p.name,
@@ -72,6 +82,10 @@ function toPublic(p: StoredProfile): PublicProfile {
     locked_seconds: Math.ceil(remainingMs / 1000),
     created_at: p.created_at,
     last_scan_at: p.last_scan_at ?? null,
+    email,
+    phone,
+    has_email: Boolean(email),
+    has_phone: Boolean(phone),
   };
 }
 
@@ -107,8 +121,10 @@ export async function listProfiles(): Promise<PublicProfile[]> {
     last_scan_at: d.last_scan_at ?? null,
   })) as StoredProfile[];
 
+  // Contact details are never exposed in list views — only to the owner
+  // through their own create/sign-in/update responses.
   return profiles
-    .map(toPublic)
+    .map((p) => toPublic(p, false))
     .sort((a, b) => {
       const aTime = a.last_scan_at || a.created_at;
       const bTime = b.last_scan_at || b.created_at;
@@ -127,20 +143,29 @@ export async function getPublicProfile(profileId: string): Promise<PublicProfile
 export async function createProfile(input: {
   name: unknown;
   pin: unknown;
+  email?: unknown;
+  phone?: unknown;
   language?: unknown;
 }): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string; code?: string }> {
   const name = normalizeName(input.name);
   if (!name || name.length > 40) {
-    return { ok: false, error: 'Enter a name between 1 and 40 characters.' };
+    return { ok: false, error: 'Enter a name between 1 and 40 characters.', code: 'invalid_name' };
+  }
+  if (!isValidEmail(input.email)) {
+    return { ok: false, error: 'Enter a valid email address.', code: 'invalid_email' };
+  }
+  const phone = normalizeIndianPhone(input.phone);
+  if (!phone) {
+    return { ok: false, error: 'Enter a valid 10-digit Indian mobile number.', code: 'invalid_phone' };
   }
   const pin = validatePin(input.pin);
   if (!pin) {
-    return { ok: false, error: 'Enter a 4-digit PIN using numbers only.' };
+    return { ok: false, error: 'Enter a 4-digit PIN using numbers only.', code: 'invalid_pin' };
   }
   const col = await profilesCol();
   const existing = await col.findOne({ name: { $regex: new RegExp(`^${escapeRegExp(name)}$`, 'i') } });
   if (existing) {
-    return { ok: false, error: 'A profile with this name already exists on this device.', code: 'name_taken' };
+    return { ok: false, error: 'A profile with this name already exists.', code: 'name_taken' };
   }
   const saltHex = crypto.randomBytes(16).toString('hex');
   const created: StoredProfile = {
@@ -153,6 +178,8 @@ export async function createProfile(input: {
     locked_until: 0,
     created_at: new Date().toISOString(),
     last_scan_at: null,
+    email: normalizeEmail(input.email),
+    phone,
   };
   await col.insertOne(created as any);
   return { ok: true, profile: toPublic(created) };
@@ -296,6 +323,83 @@ export async function updateProfileLanguage(profileId: string, language: unknown
   const doc = await col.findOne({ profile_id: profileId });
   if (!doc) return null;
   return toPublic(doc as any as StoredProfile);
+}
+
+/**
+ * Add/replace the owner's email + phone (used by the after-sign-in prompt
+ * for older profiles). Both must be valid; the profile_id never changes,
+ * so saved history stays linked.
+ */
+export async function updateProfileContact(
+  profileId: string,
+  emailInput: unknown,
+  phoneInput: unknown
+): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string; code?: string }> {
+  if (!isValidProfileId(profileId)) {
+    return { ok: false, error: 'Profile not found.', code: 'not_found' };
+  }
+  if (!isValidEmail(emailInput)) {
+    return { ok: false, error: 'Enter a valid email address.', code: 'invalid_email' };
+  }
+  const phone = normalizeIndianPhone(phoneInput);
+  if (!phone) {
+    return { ok: false, error: 'Enter a valid 10-digit Indian mobile number.', code: 'invalid_phone' };
+  }
+  const col = await profilesCol();
+  const result = await col.updateOne(
+    { profile_id: profileId },
+    { $set: { email: normalizeEmail(emailInput), phone } }
+  );
+  if (result.matchedCount === 0) {
+    return { ok: false, error: 'Profile not found.', code: 'not_found' };
+  }
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) return { ok: false, error: 'Profile not found.', code: 'not_found' };
+  return { ok: true, profile: toPublic(doc as any as StoredProfile) };
+}
+
+/**
+ * Settings change of name/email/phone after PIN verification. Name must
+ * stay unique case-insensitively (excluding this profile). History is
+ * keyed by profile_id, so it remains linked after a rename.
+ */
+export async function updateProfileDetails(
+  profileId: string,
+  input: { pin: unknown; name?: unknown; email?: unknown; phone?: unknown }
+): Promise<{ ok: true; profile: PublicProfile } | { ok: false; error: string; code?: string; locked_seconds?: number }> {
+  if (!isValidProfileId(profileId)) {
+    return { ok: false, error: 'Profile not found.', code: 'not_found' };
+  }
+  const checked = await verifyProfilePin(profileId, input.pin);
+  if (!checked.ok) {
+    return { ok: false, error: checked.message, code: checked.code, locked_seconds: checked.locked_seconds };
+  }
+  const name = normalizeName(input.name);
+  if (!name || name.length > 40) {
+    return { ok: false, error: 'Enter a name between 1 and 40 characters.', code: 'invalid_name' };
+  }
+  if (!isValidEmail(input.email)) {
+    return { ok: false, error: 'Enter a valid email address.', code: 'invalid_email' };
+  }
+  const phone = normalizeIndianPhone(input.phone);
+  if (!phone) {
+    return { ok: false, error: 'Enter a valid 10-digit Indian mobile number.', code: 'invalid_phone' };
+  }
+  const col = await profilesCol();
+  const clash = await col.findOne({
+    profile_id: { $ne: profileId },
+    name: { $regex: new RegExp(`^${escapeRegExp(name)}$`, 'i') },
+  });
+  if (clash) {
+    return { ok: false, error: 'A profile with this name already exists.', code: 'name_taken' };
+  }
+  await col.updateOne(
+    { profile_id: profileId },
+    { $set: { name, email: normalizeEmail(input.email), phone } }
+  );
+  const doc = await col.findOne({ profile_id: profileId });
+  if (!doc) return { ok: false, error: 'Profile not found.', code: 'not_found' };
+  return { ok: true, profile: toPublic(doc as any as StoredProfile) };
 }
 
 export async function touchProfileLastScan(profileId: string, isoDate: string | null): Promise<void> {

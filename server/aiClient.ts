@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import OpenAI from 'openai';
 
 export function aiConfig() {
@@ -10,8 +11,8 @@ export function aiConfig() {
   return {enabled:Boolean(key)&&['gemini','openai'].includes(provider),provider,model,key};
 }
 export function aiStatus() {
-  const {enabled,model,provider}=aiConfig();
-  return {enabled,model,provider,mode:enabled?'hybrid':'offline'};
+  const {enabled,provider}=aiConfig();
+  return {enabled,configured:enabled,provider,mode:enabled?'hybrid':'offline'};
 }
 export function providerLabel(provider=aiConfig().provider) {
   return provider==='gemini'?'Gemini':provider==='openai'?'OpenAI':'Cloud AI';
@@ -24,17 +25,17 @@ export function publicAIError(error: unknown): string {
   const e=error as {status?:number;code?:string;reason?:string;name?:string;quotaKind?:string};
   const code=e?.code??'';
   if(e?.status===401||e?.reason==='API_KEY_INVALID'||e?.reason==='API_KEY_EXPIRED') return label+' API key rejected. Check '+key+' and restart.';
-  if(e?.status===403||e?.status===404) return label+' model or project access denied. Verify the selected model and API key permissions.';
+  if(e?.status===403||e?.status===404) return label+' service access denied. Verify API key permissions. Local reading was used.';
   if(e?.status===429){
-    if(e.quotaKind==='zero')return label+' reports a zero quota for this project/model. Check AI Studio rate limits and free-tier eligibility. Changing a key alone will not fix this.';
-    if(e.quotaKind==='billing'||/insufficient_quota|credit_balance_exhausted|spend_limit_exceeded|usage_limit_exceeded/.test(code))return label+' credit, billing or spending allowance exhausted. Check your API project before paying or retrying.';
-    if(e.quotaKind==='rate'||code==='rate_limit_exceeded')return label+' temporary request/token rate limit reached. Wait and retry later.';
-    return label+' quota or rate limit reached (HTTP 429). Check your project rate limits and free-tier availability.';
+    if(e.quotaKind==='zero')return label+' reports a zero quota for this project. Check the provider rate limits. Changing a key alone will not fix this. Local reading was used.';
+    if(e.quotaKind==='billing'||/insufficient_quota|credit_balance_exhausted|spend_limit_exceeded|usage_limit_exceeded/.test(code))return label+' credit, billing or spending allowance exhausted. Check the API project before retrying. Local reading was used.';
+    if(e.quotaKind==='rate'||code==='rate_limit_exceeded')return label+' temporary rate limit reached. Wait and retry later. Local reading was used.';
+    return label+' quota or rate limit reached (HTTP 429). Check the project rate limits. Local reading was used.';
   }
-  if(e?.status===400) return label+' rejected the request (HTTP 400). Verify model compatibility and available image inputs.';
-  if(e?.name==='APIConnectionTimeoutError'||e?.name==='TimeoutError'||e?.name==='AbortError') return label+' timed out. Try again or use local OCR.';
-  if(e?.status===503||e?.status===500)return label+' is temporarily unavailable. Local processing remains available.';
-  return label+' unavailable or returned an incomplete result. Local processing remains available.';
+  if(e?.status===400) return label+' rejected the request (HTTP 400). Local reading was used.';
+  if(e?.name==='APIConnectionTimeoutError'||e?.name==='TimeoutError'||e?.name==='AbortError') return label+' timed out. Local reading was used.';
+  if(e?.status===503||e?.status===500)return label+' is temporarily unavailable. Local reading was used.';
+  return label+' unavailable or returned an incomplete result. Local reading was used.';
 }
 export type AIInput = string | Array<{role:'user';content:Array<{type:'input_text';text:string}|{type:'input_image';image_url:string;detail:'high'}>}>;
 export type AIRequester = (instructions:string,input:AIInput,name:string,schema:Record<string,unknown>,maxTokens:number)=>Promise<unknown>;
@@ -83,12 +84,78 @@ export const requestAI:AIRequester=async(instructions,input,name,schema,maxToken
   if(response.status!=='completed'||!response.output_text)throw new Error('incomplete');
   return JSON.parse(response.output_text);
 };
-export async function testAI(request:AIRequester=requestAI){
-  const config=aiConfig(),label=providerLabel(config.provider);
-  if(!config.enabled)return {ok:false,message:'Offline mode: set AI_PROVIDER=gemini and GEMINI_API_KEY in .env or configure OpenAI explicitly, then restart.'};
-  try{
-    const data=await request('Return the JSON object with ok=true.','Connection test.','connection_test',{type:'object',properties:{ok:{type:'boolean'}},required:['ok'],additionalProperties:false},1024);
-    if((data as {ok?:unknown})?.ok!==true)throw new Error('bad result');
-    return {ok:true,message:label+' responded successfully using '+config.model+'.'};
-  }catch(error){return {ok:false,message:publicAIError(error)};}
+/**
+ * Real server-side connection check, cached for ~5 minutes so the status
+ * dot can poll /api/health freely without spending quota. The dot turns
+ * green only after this check has actually succeeded against the provider.
+ */
+const AI_HEALTH_TTL_MS = 5 * 60_000;
+interface AIHealthCache { fingerprint: string; checkedAt: number; ok: boolean; message: string }
+let aiHealthCache: AIHealthCache | null = null;
+let aiHealthInFlight: { fingerprint: string; promise: Promise<{ ok: boolean; message: string }> } | null = null;
+
+function aiFingerprint(config: ReturnType<typeof aiConfig>): string {
+  return createHash('sha256').update([config.provider, config.model, config.key].join('\n')).digest('hex');
+}
+
+async function runAIConnectionCheck(request: AIRequester): Promise<{ ok: boolean; message: string }> {
+  const config = aiConfig(), label = providerLabel(config.provider);
+  if (!config.enabled) return { ok: false, message: 'Cloud reading is not set up on the server.' };
+  try {
+    const data = await request('Return the JSON object with ok=true.', 'Connection test.', 'connection_test', { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false }, 64);
+    if ((data as { ok?: unknown })?.ok !== true) throw new Error('bad result');
+    return { ok: true, message: label + ' responded successfully.' };
+  } catch (error) {
+    return { ok: false, message: publicAIError(error) };
+  }
+}
+
+export async function checkAIConnection(request: AIRequester = requestAI, force = false): Promise<{ ok: boolean; message: string }> {
+  const fingerprint = aiFingerprint(aiConfig());
+  if (!force && aiHealthCache?.fingerprint === fingerprint && Date.now() - aiHealthCache.checkedAt < AI_HEALTH_TTL_MS) {
+    return { ok: aiHealthCache.ok, message: aiHealthCache.message };
+  }
+  if (aiHealthInFlight?.fingerprint === fingerprint) return aiHealthInFlight.promise;
+  const promise = (async () => {
+    const result = await runAIConnectionCheck(request);
+    aiHealthCache = { fingerprint, checkedAt: Date.now(), ok: result.ok, message: result.message };
+    return result;
+  })();
+  aiHealthInFlight = { fingerprint, promise };
+  try {
+    return await promise;
+  } finally {
+    if (aiHealthInFlight?.fingerprint === fingerprint) aiHealthInFlight = null;
+  }
+}
+
+/** Non-blocking health snapshot: starts a check when stale, never waits on the provider. */
+export function aiHealthSnapshot(request: AIRequester = requestAI) {
+  const config = aiConfig();
+  if (!config.enabled) {
+    return { enabled: false, configured: false, reachable: false, checked: true, provider: config.provider, mode: 'offline' as const };
+  }
+  const fingerprint = aiFingerprint(config);
+  if (aiHealthCache?.fingerprint === fingerprint && Date.now() - aiHealthCache.checkedAt < AI_HEALTH_TTL_MS) {
+    return {
+      enabled: true,
+      configured: true,
+      reachable: aiHealthCache.ok,
+      checked: true,
+      provider: config.provider,
+      mode: aiHealthCache.ok ? 'hybrid' as const : 'fallback' as const,
+      last_checked_at: new Date(aiHealthCache.checkedAt).toISOString(),
+    };
+  }
+  void checkAIConnection(request);
+  return { enabled: true, configured: true, reachable: false, checked: false, provider: config.provider, mode: 'checking' as const };
+}
+
+export async function getAIHealth(request: AIRequester = requestAI, force = false) {
+  if (force) await checkAIConnection(request, true);
+  return aiHealthSnapshot(request);
+}
+
+export async function testAI(request: AIRequester = requestAI) {
+  return checkAIConnection(request, true);
 }

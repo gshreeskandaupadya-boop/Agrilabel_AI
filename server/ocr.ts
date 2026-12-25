@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { createWorker, PSM } from 'tesseract.js';
 import { extractPdfText } from './pdfText.js';
-import { renderPdfPageImages } from './pdfRender.js';
+import { renderPdfPages } from './pdfRender.js';
 import {
   OCRDiagnostic,
   OCRScanResult,
@@ -193,6 +193,27 @@ type OcrWorker = Awaited<ReturnType<typeof createWorker>>;
 // the next scan retries instead of reusing a rejected promise.
 const workerCache = new Map<string, Promise<OcrWorker>>();
 
+// Workers are terminated after a few idle minutes so a quiet free-tier
+// process does not sit on the WASM engine's memory between farmers.
+const WORKER_IDLE_MS = 3 * 60_000;
+let workerIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearWorkerIdleTimer(): void {
+  if (workerIdleTimer) {
+    clearTimeout(workerIdleTimer);
+    workerIdleTimer = null;
+  }
+}
+
+function scheduleWorkerIdleShutdown(): void {
+  clearWorkerIdleTimer();
+  workerIdleTimer = setTimeout(() => {
+    workerIdleTimer = null;
+    void shutdownOcrWorkers();
+  }, WORKER_IDLE_MS);
+  workerIdleTimer.unref?.();
+}
+
 function getWorker(langArg: string): Promise<OcrWorker> {
   const cached = workerCache.get(langArg);
   if (cached) return cached;
@@ -238,6 +259,7 @@ async function recognizeProcessedImage(
 }> {
   const warnings: string[] = [];
   const langArg = languages.join('+');
+  clearWorkerIdleTimer();
 
   try {
     const worker = await getWorker(langArg);
@@ -302,7 +324,11 @@ async function recognizeProcessedImage(
     // Re-read horizontal numeric grade candidates at original resolution. Full-page
     // OCR can confuse a small printed grade with rotated packaging artwork.
     const gradePattern = /^\d{1,2}[-:]\d{1,2}[-:]\d{1,2}$/;
-    const candidates = extracted.words.filter(w=>gradePattern.test(w.text) && w.width>w.height*1.3 && w.height>=8 && w.width>=30).slice(0,6);
+    // Near-grade garbles (e.g. "270-0" from a compressed upload) are also
+    // worth one cropped re-read; acceptance below still requires the strict
+    // grade pattern at >=80 confidence, so this only widens the attempt.
+    const nearGradePattern = /^\d{1,3}[-:]\d{1,3}([-:]\d{1,3})?$/;
+    const candidates = extracted.words.filter(w=>(gradePattern.test(w.text) || (nearGradePattern.test(w.text) && (w.confidence??100)<40)) && w.width>w.height*1.3 && w.height>=8 && w.width>=30).slice(0,6);
     if (candidates.length) {
       await worker.setParameters({tessedit_pageseg_mode:PSM.SINGLE_LINE});
       for (const word of candidates) {
@@ -322,9 +348,11 @@ async function recognizeProcessedImage(
       }
     }
     lastOcrTest = { passed: Boolean(extracted.fullText.trim()), detail: extracted.fullText.trim() ? 'Local OCR successfully recognized text.' : 'OCR ran but did not find readable text.' };
+    scheduleWorkerIdleShutdown();
     return { result: extracted, warnings, error: null };
   } catch (err) {
     lastOcrTest = { passed: false, detail: String(err) };
+    scheduleWorkerIdleShutdown();
     return {
       result: { fullText: '', words: [], meanConfidence: null },
       warnings,
@@ -335,6 +363,7 @@ async function recognizeProcessedImage(
 
 /** Terminates all cached workers (tests, process shutdown). */
 export async function shutdownOcrWorkers(): Promise<void> {
+  clearWorkerIdleTimer();
   const pending = [...workerCache.values()];
   workerCache.clear();
   await Promise.allSettled(
@@ -349,8 +378,17 @@ export async function shutdownOcrWorkers(): Promise<void> {
 }
 
 // Scans run one at a time so the shared worker is never used concurrently
-// (and peak memory stays within the free-tier limit).
-let ocrQueue: Promise<unknown> = Promise.resolve();
+// (and peak memory stays within the free-tier limit). One further scan may
+// wait; anything beyond that is refused immediately instead of buffering
+// more uploads in memory.
+let ocrScanActive = false;
+const ocrScanWaiters: Array<() => void> = [];
+
+function releaseOcrScanSlot(): void {
+  const next = ocrScanWaiters.shift();
+  if (next) next();
+  else ocrScanActive = false;
+}
 
 export function scanOcr(
   front: UploadedSideInput,
@@ -358,10 +396,38 @@ export function scanOcr(
   category: ProductCategory,
   languages: readonly string[]
 ): Promise<{ ocrResult: OCRScanResult; loadedPages: LoadedPageImage[] }> {
+  clearWorkerIdleTimer();
   const run = () => scanOcrInternal(front, back, category, languages);
-  const result = ocrQueue.then(run, run);
-  ocrQueue = result.catch(() => {});
-  return result;
+  if (!ocrScanActive) {
+    ocrScanActive = true;
+    return run().finally(releaseOcrScanSlot);
+  }
+  if (ocrScanWaiters.length >= 1) {
+    return Promise.reject(new Error('Please wait for the current scan to finish, then try again.'));
+  }
+  return new Promise((resolve, reject) => {
+    ocrScanWaiters.push(() => {
+      run().then(resolve, reject).finally(releaseOcrScanSlot);
+    });
+  });
+}
+
+/**
+ * A PDF text layer is "good" for a page when it is substantial and covers
+ * real label structure (analysis/composition, manufacturer, dose headings
+ * or safety headings) — not merely a sprinkle of selectable text over
+ * artwork that still needs OCR. Good pages skip OCR entirely.
+ */
+export function isGoodEmbeddedPdfText(text: string | undefined, wordCount: number): boolean {
+  const clean = (text ?? '').trim();
+  if (clean.length < 180 || wordCount < 12) return false;
+  const cues = [
+    /^guaranteed analysis\b|^(?:composition|active ingredient)\b|^chemical composition\b/im.test(clean),
+    /manufactured by|marketed by|guaranteed by\s*:/i.test(clean),
+    /^(?:dose|dosage|directions for use|dose rates|application rate|rate of application)\b/im.test(clean),
+    /^(?:first[ -]?aid|precautions|storage|warning|danger)\b/im.test(clean),
+  ].filter(Boolean).length;
+  return cues >= 2;
 }
 
 async function scanOcrInternal(
@@ -391,12 +457,16 @@ async function scanOcrInternal(
   for (const { side, input } of inputs) {
     if (!input || !input.pages.length) continue;
     const sideStart = sources.length;
+    if (sources.length + input.pages.length > MAX_PDF_PAGES) {
+      throw new Error(`The scan exceeds the ${MAX_PDF_PAGES}-page total limit.`);
+    }
+
+    // Load + quality-check one page at a time. Buffers held from here on
+    // are the normalised JPEGs (long side capped) — a few MB per page —
+    // never the original uploads at full size.
+    const sideLoaded: LoadedPageImage[] = [];
+    const sideQuality: Array<{ report: OCRSourceResult['quality']; isBlank: boolean }> = [];
     for (const p of input.pages) {
-      if (sources.length >= MAX_PDF_PAGES) {
-        throw new Error(
-          `The scan exceeds the ${MAX_PDF_PAGES}-page total limit. Split the files.`
-        );
-      }
       const loaded = await loadImageBuffer(
         p.buffer,
         p.filename,
@@ -405,30 +475,59 @@ async function scanOcrInternal(
         input.rotationDeg,
         p.page
       );
+      sideLoaded.push(loaded);
       loadedPages.push(loaded);
+      sideQuality.push(await assessImageQuality(loaded.buffer, loaded.orientation_angle));
+    }
 
-      const { report: quality, isBlank } = await assessImageQuality(
-        loaded.buffer,
-        loaded.orientation_angle
-      );
+    // Embedded PDF text is extracted before any OCR. When a page's text
+    // layer is good, OCR is skipped entirely for that page (the common
+    // born-digital PDF case) and the report is built from selectable text.
+    let embeddedPages: Array<{ text: string; words: OCRWord[] }> | null = null;
+    let embeddedGood: boolean[] = sideLoaded.map(() => false);
+    if (input.originalPdf && input.rotationDeg === 0) {
+      try {
+        embeddedPages = await extractPdfText(
+          input.originalPdf,
+          side,
+          sideLoaded.map((l) => ({ width: l.width, height: l.height }))
+        );
+        embeddedGood = embeddedPages.map((page) => isGoodEmbeddedPdfText(page.text, page.words.length));
+      } catch {
+        embeddedPages = null;
+      }
+    }
+
+    for (let i = 0; i < sideLoaded.length; i++) {
+      const p = input.pages[i];
+      const loaded = sideLoaded[i];
+      const { report: quality, isBlank } = sideQuality[i];
       const block =
         isBlank || (quality.is_blurry && (quality.is_too_dark || quality.is_too_bright));
-      const qualityStatus: OCRSourceResult['quality_status'] = block
-        ? 'REUPLOAD_REQUIRED'
-        : quality.warnings.length > 0
-          ? 'WARNING'
-          : 'ACCEPTABLE';
-
-      const prep = await preprocessForOcr(loaded.buffer, loaded.width, loaded.height, isBlank);
+      const embedded = embeddedPages?.[i];
+      const useEmbeddedOnly = Boolean(embedded?.text.trim()) && embeddedGood[i];
 
       let rawText = '';
       let words: OCRWord[] = [];
       let warnings: string[] = [];
       let error: string | null = null;
+      let processedWidth = loaded.width;
+      let processedHeight = loaded.height;
+      let scaleX = 1;
+      let scaleY = 1;
 
-      if (block) {
+      if (useEmbeddedOnly) {
+        warnings = [
+          'Original embedded PDF text was used for this page; image OCR was skipped. PDF text has no OCR confidence score; verify against visible label.',
+        ];
+      } else if (block) {
         warnings = ['Image appears blank or unreadable. Retake the photo.'];
       } else {
+        const prep = await preprocessForOcr(loaded.buffer, loaded.width, loaded.height, isBlank);
+        processedWidth = prep.processedWidth;
+        processedHeight = prep.processedHeight;
+        scaleX = prep.scaleX;
+        scaleY = prep.scaleY;
         const ocrOut = await recognizeProcessedImage(
           prep.processedBuffer,
           loaded.buffer,
@@ -446,9 +545,14 @@ async function scanOcrInternal(
         error = ocrOut.error;
       }
 
-      const contentSha = crypto.createHash('sha256').update(p.buffer).digest('hex');
+      const qualityStatus: OCRSourceResult['quality_status'] = block && !useEmbeddedOnly
+        ? 'REUPLOAD_REQUIRED'
+        : quality.warnings.length > 0 || useEmbeddedOnly
+          ? 'WARNING'
+          : 'ACCEPTABLE';
 
-      sources.push({
+      const contentSha = crypto.createHash('sha256').update(p.buffer).digest('hex');
+      const source: OCRSourceResult = {
         source_id: loaded.image_id,
         side,
         filename: loaded.filename,
@@ -456,11 +560,11 @@ async function scanOcrInternal(
         page: loaded.page,
         original_width: loaded.width,
         original_height: loaded.height,
-        processed_width: prep.processedWidth,
-        processed_height: prep.processedHeight,
+        processed_width: processedWidth,
+        processed_height: processedHeight,
         rotation_degrees: loaded.orientation_angle,
-        scale_x: prep.scaleX,
-        scale_y: prep.scaleY,
+        scale_x: scaleX,
+        scale_y: scaleY,
         auto_rotation_degrees: 0,
         orientation_confidence: null,
         skew_degrees: 0,
@@ -470,31 +574,45 @@ async function scanOcrInternal(
         words,
         warnings,
         error,
-      });
+      };
+      if (embedded?.text.trim()) {
+        source.embedded_pdf_text = embedded.text;
+        source.embedded_pdf_words = embedded.words;
+        if (!useEmbeddedOnly) {
+          source.warnings.push(
+            'Original embedded PDF text was extracted separately from image OCR. PDF text has no OCR confidence score; verify against visible label.'
+          );
+        }
+      }
+      sources.push(source);
     }
-    // Fallback: the browser-rendered pages OCR'd to nothing (blank
-    // renders, e.g. JPEG2000/JBIG2 art the browser could not decode),
-    // but the original PDF was uploaded — render it here and OCR the
-    // server-rendered pages instead of giving up on the label.
+
+    // Fallback: a page browser-rendered to nothing (blank render, e.g.
+    // JPEG2000/JBIG2 art the browser could not decode) with no usable
+    // text layer — render that page on the server and OCR it. Pages are
+    // rendered and freed one at a time.
+    const needsFallback = (s: OCRSourceResult) =>
+      !s.raw_text.trim() && !s.embedded_pdf_text?.trim();
     if (
       input.originalPdf &&
       input.rotationDeg === 0 &&
-      sources.slice(sideStart).every((s) => !s.raw_text.trim())
+      sources.slice(sideStart).some(needsFallback)
     ) {
+      let fallbackUsed = false;
       try {
-        const renderedPages = await renderPdfPageImages(input.originalPdf);
-        const count = Math.min(renderedPages.length, sources.length - sideStart);
-        for (let i = 0; i < count; i++) {
-          const source = sources[sideStart + i];
+        for await (const rendered of renderPdfPages(input.originalPdf)) {
+          const idx = sideStart + rendered.page - 1;
+          const source = sources[idx];
+          if (!source || !needsFallback(source)) continue;
           const loaded = await loadImageBuffer(
-            renderedPages[i],
+            rendered.buffer,
             `server-render_p${source.page}.png`,
             side,
             side,
             0,
             source.page
           );
-          loadedPages[sideStart + i] = loaded;
+          loadedPages[idx] = loaded;
           const { report: quality, isBlank } = await assessImageQuality(loaded.buffer, 0);
           const block =
             isBlank || (quality.is_blurry && (quality.is_too_dark || quality.is_too_bright));
@@ -530,6 +648,7 @@ async function scanOcrInternal(
             if (ocrOut.warnings.length) source.warnings.push(...ocrOut.warnings);
           }
           if (source.raw_text.trim()) {
+            fallbackUsed = true;
             source.warnings.push(
               'Page image sent by the browser was unreadable; this page was rendered on the server from the uploaded PDF.'
             );
@@ -538,26 +657,33 @@ async function scanOcrInternal(
       } catch {
         // Keep the original sources; embedded PDF text may still apply.
       }
-    }
-
-    if (input.originalPdf && input.rotationDeg === 0) {
-      try {
-        const sideSources = sources.slice(sideStart);
-        const native = await extractPdfText(input.originalPdf, side, sideSources.map(s=>({width:s.original_width,height:s.original_height})));
-        for (let i=0;i<sideSources.length;i++) {
-          const page = native[i], source = sideSources[i];
-          if (!page?.text.trim()) continue;
-          source.embedded_pdf_text=page.text;
-          source.embedded_pdf_words=page.words;
-          source.warnings.push('Original embedded PDF text was extracted separately from image OCR. PDF text has no OCR confidence score; verify against visible label.');
+      // A fallback page changed dimensions; rescale any embedded words
+      // against the final page sizes if the PDF also had a text layer.
+      if (fallbackUsed && embeddedPages) {
+        try {
+          const sideSources = sources.slice(sideStart);
+          const native = await extractPdfText(
+            input.originalPdf,
+            side,
+            sideSources.map((s) => ({ width: s.original_width, height: s.original_height }))
+          );
+          for (let i = 0; i < sideSources.length; i++) {
+            const page = native[i];
+            if (!page?.text.trim()) continue;
+            sideSources[i].embedded_pdf_text = page.text;
+            sideSources[i].embedded_pdf_words = page.words;
+          }
+        } catch {
+          // Embedded words keep their previous scaling; text still applies.
         }
-      } catch (error) {
-        for (const source of sources.slice(sideStart)) source.warnings.push('Embedded PDF text unavailable; using image OCR only.');
       }
     }
   }
 
-  const combined = sources.map((s) => s.raw_text).join(' ').toLowerCase();
+  const combined = sources
+    .map((s) => `${s.raw_text} ${s.embedded_pdf_text ?? ''}`)
+    .join(' ')
+    .toLowerCase();
   const indicators = [
     'fertilizer',
     'fertiliser',

@@ -2,10 +2,10 @@ import React, { useState } from 'react';
 import { getPhrase } from '../../shared/phrases';
 import { DisplayLanguage, OCRDiagnostic, ProfileSummary } from '../../shared/types';
 import { TtsDiagnostics } from '../utils/tts';
-import { AIConnection } from './AIConnection';
 import { HazardIcon, HelpIcon, LogoutIcon } from './Icons';
 import { ModalSheet } from './ModalSheet';
 import { PinInput } from './PinInput';
+import { isValidEmail, isValidIndianPhone, normalizeEmail, normalizeIndianPhone } from '../../shared/contact';
 
 export type TextScale = '100' | '115' | '130';
 
@@ -25,6 +25,7 @@ interface SettingsPageProps {
   onOpenHelp: () => void;
   onRequestEndSession: () => void;
   onProfileDeleted: () => void;
+  onProfileUpdated?: (profile: ProfileSummary) => void;
   /** Developer options are only shown to a signed-in admin (item 4). */
   isAdmin?: boolean;
 }
@@ -51,6 +52,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onOpenHelp,
   onRequestEndSession,
   onProfileDeleted,
+  onProfileUpdated,
   isAdmin = false,
 }) => {
   const p = (k: string) => getPhrase(k, languageCode);
@@ -59,7 +61,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     for (const [kk, vv] of Object.entries(vars)) out = out.replace(`{${kk}}`, vv);
     return out;
   };
-  const [devUseAI, setDevUseAI] = useState(true);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detName, setDetName] = useState('');
+  const [detEmail, setDetEmail] = useState('');
+  const [detPhone, setDetPhone] = useState('');
+  const [detPin, setDetPin] = useState('');
+  const [detMsg, setDetMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [detBusy, setDetBusy] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [curPin, setCurPin] = useState('');
   const [newPin, setNewPin] = useState('');
@@ -85,6 +93,46 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setCurPin('');
     setNewPin('');
     window.setTimeout(() => setPinModalOpen(false), 700);
+  };
+
+  const handleSaveDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile || detBusy) return;
+    const phone = normalizeIndianPhone(detPhone);
+    if (!detName.trim() || detName.trim().length > 40 || !isValidEmail(detEmail) || !phone || detPin.length !== 4) return;
+    setDetBusy(true);
+    setDetMsg(null);
+    try {
+      const resp = await fetch(`/api/profiles/${encodeURIComponent(profile.profile_id)}/details`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: detPin, name: detName.trim(), email: normalizeEmail(detEmail), phone }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setDetMsg({
+          ok: false,
+          text:
+            data.code === 'invalid_email'
+              ? p('profile_email_invalid')
+              : data.code === 'invalid_phone'
+              ? p('profile_phone_invalid')
+              : data.code === 'invalid_name'
+              ? p('create_profile_name')
+              : data.code === 'name_taken'
+              ? p('create_name_taken')
+              : data.error || p('settings_could_not_update_pin'),
+        });
+        return;
+      }
+      setDetMsg({ ok: true, text: p('settings_details_updated') });
+      onProfileUpdated?.(data.profile as ProfileSummary);
+      window.setTimeout(() => setDetailsOpen(false), 700);
+    } catch {
+      setDetMsg({ ok: false, text: p('settings_could_not_update_pin') });
+    } finally {
+      setDetBusy(false);
+    }
   };
 
   const handleDeleteProfile = async () => {
@@ -272,6 +320,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
             <div className="settings-row">
               <div className="settings-row-info">
+                <strong>{p('settings_change_details')}</strong>
+                <small>{p('settings_details_note')}</small>
+              </div>
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => {
+                  setDetName(profile.name);
+                  setDetEmail(profile.email ?? '');
+                  setDetPhone(profile.phone ?? '');
+                  setDetPin('');
+                  setDetMsg(null);
+                  setDetailsOpen(true);
+                }}
+              >
+                {p('settings_change_details')}
+              </button>
+            </div>
+
+            <div className="settings-row">
+              <div className="settings-row-info">
                 <strong style={{ color: 'var(--danger)' }}>{p('settings_delete_profile_reports')}</strong>
                 <small>{p('settings_delete_profile_permanent')}</small>
               </div>
@@ -332,7 +401,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </button>
             </div>
 
-            <AIConnection enabled={devUseAI} onChange={setDevUseAI} kind="scan" languageCode={languageCode} />
           </div>
         </details>
       )}
@@ -368,6 +436,85 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               style={{ marginTop: '0.75rem' }}
             >
               {p('settings_save_new_pin')}
+            </button>
+          </form>
+        </ModalSheet>
+      )}
+
+      {detailsOpen && profile && (
+        <ModalSheet title={p('settings_details_title')} onClose={() => setDetailsOpen(false)} languageCode={languageCode}>
+          <form onSubmit={(e) => void handleSaveDetails(e)}>
+            <p className="muted" style={{ marginTop: 0 }}>{p('settings_details_note')}</p>
+
+            <label className="field-label" htmlFor="details-pin-0" style={{ marginTop: 0 }}>
+              {p('settings_current_pin')}
+            </label>
+            <PinInput idPrefix="details-pin" value={detPin} onChange={setDetPin} ariaLabelPrefix={p('settings_current_pin_digit')} languageCode={languageCode} />
+
+            <label className="field-label" htmlFor="details-name">
+              {p('create_profile_name')}
+            </label>
+            <input
+              id="details-name"
+              type="text"
+              className="text-input"
+              maxLength={40}
+              value={detName}
+              onChange={(e) => setDetName(e.target.value)}
+              required
+            />
+
+            <label className="field-label" htmlFor="details-email">
+              {p('profile_email_label')}
+            </label>
+            <input
+              id="details-email"
+              type="email"
+              className="text-input"
+              autoComplete="email"
+              placeholder={p('profile_email_placeholder')}
+              value={detEmail}
+              onChange={(e) => setDetEmail(e.target.value)}
+              required
+            />
+            {detEmail.trim() && !isValidEmail(detEmail) && (
+              <div className="err-inline" role="alert"><HazardIcon size={16} /><span>{p('profile_email_invalid')}</span></div>
+            )}
+
+            <label className="field-label" htmlFor="details-phone">
+              {p('profile_phone_label')}
+            </label>
+            <input
+              id="details-phone"
+              type="tel"
+              className="text-input"
+              autoComplete="tel"
+              inputMode="tel"
+              placeholder={p('profile_phone_placeholder')}
+              value={detPhone}
+              onChange={(e) => setDetPhone(e.target.value)}
+              required
+            />
+            {detPhone.trim() && !isValidIndianPhone(detPhone) && (
+              <div className="err-inline" role="alert"><HazardIcon size={16} /><span>{p('profile_phone_invalid')}</span></div>
+            )}
+
+            <small style={{ marginTop: '0.65rem' }}>{p('profile_contact_why_note')}</small>
+
+            {detMsg && (
+              <div className={detMsg.ok ? 'alert-slate' : 'err-inline'} role="alert" style={{ marginTop: '0.5rem' }}>
+                {!detMsg.ok && <HazardIcon size={16} />}
+                <span>{detMsg.text}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="btn btn-primary btn-wide"
+              disabled={detBusy || detPin.length !== 4 || !detName.trim() || !isValidEmail(detEmail) || !isValidIndianPhone(detPhone)}
+              style={{ marginTop: '0.75rem' }}
+            >
+              {p('profile_save_details_btn')}
             </button>
           </form>
         </ModalSheet>
