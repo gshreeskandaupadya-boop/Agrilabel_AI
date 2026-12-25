@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   DisplayLanguage,
   LabelScanResult,
@@ -7,6 +7,7 @@ import {
 } from '../../shared/types';
 import { getPhrase } from '../../shared/phrases';
 import { isHttpMode } from '../utils/apiMode';
+import { requestTextsTranslation, translatedFieldValue } from '../utils/labelTranslation';
 import { CameraIcon, HazardIcon } from './Icons';
 
 interface AskAgriLabelPageProps {
@@ -33,6 +34,41 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
   const [question, setQuestion] = useState('');
   const [isAsking, setIsAsking] = useState(false);
   const [error, setError] = useState('');
+  const [qaTr, setQaTr] = useState<Record<string, { translations: Record<string, string>; unavailable: boolean; loading: boolean }>>({});
+  const [qaTrNonce, setQaTrNonce] = useState(0);
+  const qaTrRequestedRef = useRef<Set<string>>(new Set());
+
+  // Translate Ask answers/quotes (printed-language label text) on demand
+  // for hi/kn; cached per answer+language, with retry on failure.
+  useEffect(() => {
+    if (languageCode === 'en' || !scan) return;
+    const lang = languageCode;
+    qaHistory.forEach((item, idx) => {
+      const cacheKey = `${lang}:${idx}`;
+      if (qaTrRequestedRef.current.has(cacheKey)) return;
+      qaTrRequestedRef.current.add(cacheKey);
+      const texts: Record<string, string> = {};
+      if (item.answer) texts.answer = item.answer;
+      if (item.source_quotation) texts.srcq = item.source_quotation;
+      (item.evidence ?? []).forEach((ev, i) => {
+        texts[`ev${i}`] = ev.quote;
+      });
+      if (!Object.keys(texts).length) return;
+      setQaTr((prev) => ({ ...prev, [cacheKey]: { translations: {}, unavailable: false, loading: true } }));
+      requestTextsTranslation(texts, lang)
+        .then(({ translations, unavailable }) =>
+          setQaTr((prev) => ({ ...prev, [cacheKey]: { translations, unavailable: unavailable.length > 0, loading: false } }))
+        )
+        .catch(() =>
+          setQaTr((prev) => ({ ...prev, [cacheKey]: { translations: {}, unavailable: true, loading: false } }))
+        );
+    });
+  }, [qaHistory, languageCode, qaTrNonce, scan]);
+
+  const retryQaTranslation = (idx: number) => {
+    qaTrRequestedRef.current.delete(`${languageCode}:${idx}`);
+    setQaTrNonce((v) => v + 1);
+  };
   const p = (k: string) => getPhrase(k, languageCode);
 
   if (!scan) {
@@ -160,9 +196,35 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
                       </span>
                     </div>
                   )}
-                  <p style={{ margin: '0.2rem 0 0.45rem', whiteSpace: 'pre-wrap' }}>
-                    {item.answer}
-                  </p>
+                  {(() => {
+                    const tr = qaTr[`${languageCode}:${idx}`];
+                    const translatedAnswer = languageCode !== 'en' ? tr?.translations?.answer : undefined;
+                    return (
+                      <>
+                        <p style={{ margin: '0.2rem 0 0.45rem', whiteSpace: 'pre-wrap' }}>
+                          {translatedAnswer ?? item.answer}
+                        </p>
+                        {translatedAnswer && (
+                          <>
+                            <small className="mt-note">{p('machine_translation_note')}</small>
+                            <div className="original-below">
+                              <small className="mt-note">{p('original_text_label')}</small>
+                              <p style={{ margin: '0.2rem 0 0.45rem', whiteSpace: 'pre-wrap' }}>{item.answer}</p>
+                            </div>
+                          </>
+                        )}
+                        {languageCode !== 'en' && tr?.loading && <small className="mt-note">{p('common_loading')}</small>}
+                        {languageCode !== 'en' && tr?.unavailable && !translatedAnswer && (
+                          <p style={{ margin: '0.2rem 0 0.45rem' }}>
+                            <small className="mt-note" style={{ display: 'inline' }}>{p('translation_unavailable')}</small>{' '}
+                            <button type="button" className="link-btn" onClick={() => retryQaTranslation(idx)}>
+                              {p('translation_retry')}
+                            </button>
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                   {item.ai_mode === 'fallback' && (
                     <small>
                       {p('ask_ai_local_fallback_template').replace(
@@ -176,21 +238,63 @@ export const AskAgriLabelPage: React.FC<AskAgriLabelPageProps> = ({
                       <small style={{ color: 'var(--amber)', fontWeight: 700 }}>
                         {p('ask_printed_dose_intro')}
                       </small>
-                      <pre className="dose-verbatim" style={{ fontSize: '0.98rem', margin: '0.35rem 0 0' }}>
-                        {printedDose}
-                      </pre>
+                      {(() => {
+                        const translatedDose = translatedFieldValue(scan, 'dose_instruction', languageCode);
+                        return translatedDose ? (
+                          <>
+                            <p style={{ margin: '0.35rem 0 0', whiteSpace: 'pre-wrap' }}>{translatedDose}</p>
+                            <small className="mt-note">{p('machine_translation_note')}</small>
+                            <div className="original-below">
+                              <small className="mt-note">{p('original_text_label')}</small>
+                              <pre className="dose-verbatim" style={{ fontSize: '0.98rem', margin: '0.35rem 0 0' }}>
+                                {printedDose}
+                              </pre>
+                            </div>
+                          </>
+                        ) : (
+                          <pre className="dose-verbatim" style={{ fontSize: '0.98rem', margin: '0.35rem 0 0' }}>
+                            {printedDose}
+                          </pre>
+                        );
+                      })()}
                     </div>
                   )}
                   {item.source_quotation && !item.refused && (
-                    <pre className="quote-box">“{item.source_quotation}”</pre>
+                    <>
+                      {(() => {
+                        const tq = languageCode !== 'en' ? qaTr[`${languageCode}:${idx}`]?.translations?.srcq : undefined;
+                        return tq ? (
+                          <>
+                            <pre className="quote-box">“{tq}”</pre>
+                            <small className="mt-note">{p('machine_translation_note')}</small>
+                            <div className="original-below">
+                              <small className="mt-note">{p('original_text_label')}</small>
+                              <pre className="quote-box">“{item.source_quotation}”</pre>
+                            </div>
+                          </>
+                        ) : (
+                          <pre className="quote-box">“{item.source_quotation}”</pre>
+                        );
+                      })()}
+                    </>
                   )}
                   {item.evidence && item.evidence.length > 0 && (
                     <div style={{ marginTop: '0.35rem' }}>
-                      {item.evidence.map((ev, i) => (
-                        <small key={i}>
-                          {p(ev.field) === ev.field ? ev.field.replace(/_/g, ' ') : p(ev.field)}: “{ev.quote}”
-                        </small>
-                      ))}
+                      {item.evidence.map((ev, i) => {
+                        const tq = languageCode !== 'en' ? qaTr[`${languageCode}:${idx}`]?.translations?.[`ev${i}`] : undefined;
+                        const label = p(ev.field) === ev.field ? ev.field.replace(/_/g, ' ') : p(ev.field);
+                        return (
+                          <small key={i} style={{ display: 'block', marginBottom: '0.2rem' }}>
+                            {label}: “{tq ?? ev.quote}”
+                            {tq && (
+                              <>
+                                {' '}
+                                <span className="mt-note" style={{ display: 'inline' }}>({p('machine_translation_note')})</span>
+                              </>
+                            )}
+                          </small>
+                        );
+                      })}
                     </div>
                   )}
                   {item.source_image_id && (

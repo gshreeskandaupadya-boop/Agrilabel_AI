@@ -43,6 +43,7 @@ const SettingsPage = lazy(() => import('./components/SettingsPage').then((m) => 
 import type { EvidenceClipResult } from './utils/evidenceClips';
 
 import { buildPdfFilename } from './utils/resultPresentation';
+import { missingTranslationFields, requestScanTranslations } from './utils/labelTranslation';
 import { clearSession } from './utils/authFetch';
 import { readSession, writeSession } from './utils/sessionState';
 import { stopOfflineSpeech } from './utils/tts';
@@ -123,6 +124,9 @@ export function App() {
   const [scanSource, setScanSource] = useState<string | null>(saved.scanSource ?? null);
   const [qaHistory, setQaHistory] = useState<QAResponse[]>(saved.qaHistory ?? []);
   const [pdfDownloadedForScan, setPdfDownloadedForScan] = useState<boolean>(saved.pdfDownloadedForScan ?? false);
+  const [translationLoading, setTranslationLoading] = useState(false);
+  const [translationNonce, setTranslationNonce] = useState(0);
+  const translationRequestedRef = useRef<Set<string>>(new Set());
 
   // Diagnostics & History
   const { diagnostic, loadDiagnostics } = useOcrDiagnostics();
@@ -190,6 +194,46 @@ export function App() {
       void loadHistory(saved.activeProfile, { q: '', category: 'all', date: '' });
     }
   }, []);
+
+  // On-demand label translation for hi/kn (also covers old scans and
+  // language changes). Translations are saved with the scan server-side,
+  // so each scan+language is requested once; Retry clears the guard.
+  useEffect(() => {
+    if (!scanResult || languageCode === 'en') return;
+    const lang = languageCode;
+    if (!missingTranslationFields(scanResult, lang).length) return;
+    const key = `${scanResult.scan_id}:${lang}`;
+    if (translationRequestedRef.current.has(key)) return;
+    translationRequestedRef.current.add(key);
+    let cancelled = false;
+    setTranslationLoading(true);
+    requestScanTranslations(scanResult, lang)
+      .then((updated) => {
+        if (!cancelled) {
+          setScanResult((prev) => (prev && prev.scan_id === updated.scan_id ? updated : prev));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setScanResult((prev) =>
+            prev ? { ...prev, translation_status: { ...prev.translation_status, [lang]: 'unavailable' as const } } : prev
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTranslationLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scanResult?.scan_id, languageCode, translationNonce]);
+
+  const retryTranslation = useCallback(() => {
+    if (!scanResult || languageCode === 'en') return;
+    translationRequestedRef.current.delete(`${scanResult.scan_id}:${languageCode}`);
+    setTranslationNonce((v) => v + 1);
+  }, [scanResult, languageCode]);
 
   const handleLanguageChange = (nextLang: DisplayLanguage) => {
     setLanguageCode(nextLang);
@@ -486,6 +530,8 @@ export function App() {
               onDownloadPdf={(clips) => {
                 if (scanResult) void handleDownloadPdfForScan(scanResult, clips);
               }}
+              translationLoading={translationLoading}
+              onRetryTranslation={retryTranslation}
             />
           )}
 

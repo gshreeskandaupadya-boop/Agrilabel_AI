@@ -230,7 +230,6 @@ export const LoginScreen: React.FC<{
               type="submit"
               className="btn btn-primary btn-wide"
               disabled={!name.trim() || pin.length !== 4 || submitting || lockedSecs > 0}
-              style={{ marginTop: '0.5rem' }}
             >
               <LockIcon size={16} />
               <span>{submitting ? p('login_signing_in') : p('login_sign_in')}</span>
@@ -300,9 +299,8 @@ export const LoginScreen: React.FC<{
                 )}
                 <button
                   type="submit"
-                  className="btn btn-wide"
+                  className="btn btn-wide form-actions"
                   disabled={adminBusy || !adminUsername.trim() || !adminPassword}
-                  style={{ marginTop: '0.5rem' }}
                 >
                   {adminBusy ? p('login_signing_in') : p('admin_sign_in')}
                 </button>
@@ -330,6 +328,9 @@ export const CreateProfileScreen: React.FC<{
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [securityQuestions, setSecurityQuestions] = useState<SecurityQuestionEntry[]>(defaultSecurityQuestionEntries());
+  const [step, setStep] = useState(1);
+  const [sqTouched, setSqTouched] = useState(false);
+  const [sqAttempted, setSqAttempted] = useState(false);
 
   const validName = name.trim().length >= 1 && name.trim().length <= 40;
   const validEmail = isValidEmail(email);
@@ -338,9 +339,24 @@ export const CreateProfileScreen: React.FC<{
   const sqValid = validateSecurityQuestionInputs(securityQuestions).ok;
   const canSubmit = validName && validEmail && validPhone && pinsMatch && sqValid && !submitting;
 
+  const step1Valid = validName && validEmail && validPhone;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSubmit) return;
+    // Enter key moves through the wizard instead of submitting early.
+    if (step === 1) {
+      if (step1Valid) setStep(2);
+      return;
+    }
+    if (step === 2) {
+      if (sqValid) setStep(3);
+      else setSqAttempted(true);
+      return;
+    }
+    if (!canSubmit) {
+      setSqAttempted(true);
+      return;
+    }
     setSubmitting(true);
     setErrorMsg('');
     try {
@@ -381,132 +397,171 @@ export const CreateProfileScreen: React.FC<{
         <form className="gate-panel" onSubmit={(e) => void handleSubmit(e)}>
           <h1>{p('create_profile_heading')}</h1>
           <p className="muted">{p('create_profile_note')}</p>
+          <p className="muted" role="status" style={{ marginTop: 0, fontWeight: 700 }}>
+            {p('step_of_template').replace('{n}', String(step)).replace('{total}', '3')}
+          </p>
 
-          <label className="field-label" htmlFor="new-profile-name">
-            {p('create_profile_name')}
-          </label>
-          <input
-            id="new-profile-name"
-            type="text"
-            className="text-input"
-            maxLength={40}
-            placeholder={p('create_name_placeholder')}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-          />
+          {step === 1 && (
+            <>
+              <label className="field-label" htmlFor="new-profile-name">
+                {p('create_profile_name')}
+              </label>
+              <input
+                id="new-profile-name"
+                type="text"
+                className="text-input"
+                maxLength={40}
+                placeholder={p('create_name_placeholder')}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
 
-          <label className="field-label" htmlFor="new-profile-email">
-            {p('profile_email_label')}
-          </label>
-          <input
-            id="new-profile-email"
-            type="email"
-            className="text-input"
-            autoComplete="email"
-            placeholder={p('profile_email_placeholder')}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
-          {email.trim() && !validEmail && (
-            <div className="err-inline" role="alert">
-              <HazardIcon size={16} />
-              <span>{p('profile_email_invalid')}</span>
-            </div>
+              <label className="field-label" htmlFor="new-profile-email">
+                {p('profile_email_label')}
+              </label>
+              <input
+                id="new-profile-email"
+                type="email"
+                className="text-input"
+                autoComplete="email"
+                placeholder={p('profile_email_placeholder')}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+              {email.trim() && !validEmail && (
+                <div className="err-inline" role="alert">
+                  <HazardIcon size={16} />
+                  <span>{p('profile_email_invalid')}</span>
+                </div>
+              )}
+
+              <label className="field-label" htmlFor="new-profile-phone">
+                {p('profile_phone_label')}
+              </label>
+              <input
+                id="new-profile-phone"
+                type="tel"
+                className="text-input"
+                autoComplete="tel"
+                inputMode="tel"
+                placeholder={p('profile_phone_placeholder')}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                required
+              />
+              {phone.trim() && !validPhone && (
+                <div className="err-inline" role="alert">
+                  <HazardIcon size={16} />
+                  <span>{p('profile_phone_invalid')}</span>
+                </div>
+              )}
+
+              <span className="field-label">{p('create_profile_lang')}</span>
+              <div className="seg" role="group" aria-label={p('create_profile_lang')}>
+                {LANG_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    className={lang === opt.code ? 'active' : ''}
+                    aria-pressed={lang === opt.code}
+                    onClick={() => setLang(opt.code)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </>
           )}
 
-          <label className="field-label" htmlFor="new-profile-phone">
-            {p('profile_phone_label')}
-          </label>
-          <input
-            id="new-profile-phone"
-            type="tel"
-            className="text-input"
-            autoComplete="tel"
-            inputMode="tel"
-            placeholder={p('profile_phone_placeholder')}
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            required
-          />
-          {phone.trim() && !validPhone && (
-            <div className="err-inline" role="alert">
-              <HazardIcon size={16} />
-              <span>{p('profile_phone_invalid')}</span>
-            </div>
+          {step === 2 && (
+            <>
+              <SecurityQuestionsFields
+                languageCode={languageCode}
+                value={securityQuestions}
+                onChange={setSecurityQuestions}
+                idPrefix="create-sq"
+                onFieldBlur={() => setSqTouched(true)}
+              />
+              {(sqTouched || sqAttempted) && !sqValid && (
+                <div className="err-inline" role="alert">
+                  <HazardIcon size={16} />
+                  <span>{p('sq_invalid')}</span>
+                </div>
+              )}
+            </>
           )}
 
-          <SecurityQuestionsFields
-            languageCode={languageCode}
-            value={securityQuestions}
-            onChange={setSecurityQuestions}
-            idPrefix="create-sq"
-          />
-          {!sqValid && (
-            <div className="err-inline" role="alert">
-              <HazardIcon size={16} />
-              <span>{p('sq_invalid')}</span>
-            </div>
+          {step === 3 && (
+            <>
+              <label className="field-label" htmlFor="new-pin-0">
+                {p('create_profile_pin')}
+              </label>
+              <PinInput idPrefix="new-pin" value={pin} onChange={setPin} ariaLabelPrefix={p('create_new_pin_digit')} languageCode={languageCode} />
+
+              <label className="field-label" htmlFor="confirm-pin-0">
+                {p('create_profile_pin_confirm')}
+              </label>
+              <PinInput
+                idPrefix="confirm-pin"
+                value={confirmPin}
+                error={confirmPin.length === 4 && pin !== confirmPin}
+                onChange={setConfirmPin}
+                ariaLabelPrefix={p('create_confirm_pin_digit')}
+                languageCode={languageCode}
+              />
+
+              {confirmPin.length === 4 && pin !== confirmPin && (
+                <div className="err-inline" role="alert">
+                  <HazardIcon size={16} />
+                  <span>{p('create_pins_not_match')}</span>
+                </div>
+              )}
+
+              <small style={{ marginTop: '0.65rem', marginBottom: '0.9rem' }}>
+                {p('create_profile_encrypt_note')}
+              </small>
+
+              {errorMsg && (
+                <div className="err-inline" role="alert">
+                  <HazardIcon size={16} />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+            </>
           )}
 
-          <label className="field-label" htmlFor="new-pin-0">
-            {p('create_profile_pin')}
-          </label>
-          <PinInput idPrefix="new-pin" value={pin} onChange={setPin} ariaLabelPrefix={p('create_new_pin_digit')} languageCode={languageCode} />
-
-          <label className="field-label" htmlFor="confirm-pin-0">
-            {p('create_profile_pin_confirm')}
-          </label>
-          <PinInput
-            idPrefix="confirm-pin"
-            value={confirmPin}
-            error={confirmPin.length === 4 && pin !== confirmPin}
-            onChange={setConfirmPin}
-            ariaLabelPrefix={p('create_confirm_pin_digit')}
-            languageCode={languageCode}
-          />
-
-          {confirmPin.length === 4 && pin !== confirmPin && (
-            <div className="err-inline" role="alert">
-              <HazardIcon size={16} />
-              <span>{p('create_pins_not_match')}</span>
-            </div>
-          )}
-
-          <span className="field-label">{p('create_profile_lang')}</span>
-          <div className="seg" role="group" aria-label={p('create_profile_lang')}>
-            {LANG_OPTIONS.map((opt) => (
-              <button
-                key={opt.code}
-                type="button"
-                className={lang === opt.code ? 'active' : ''}
-                aria-pressed={lang === opt.code}
-                onClick={() => setLang(opt.code)}
-              >
-                {opt.label}
+          <div className="modal-actions">
+            {step === 1 ? (
+              <button type="button" className="btn" onClick={onBack}>
+                {p('back_label')}
               </button>
-            ))}
-          </div>
-
-          <small style={{ marginTop: '0.65rem', marginBottom: '0.9rem' }}>
-            {p('create_profile_encrypt_note')}
-          </small>
-
-          {errorMsg && (
-            <div className="err-inline" role="alert">
-              <HazardIcon size={16} />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          <div className="btn-stack">
-            <button type="submit" className="btn btn-primary btn-wide" disabled={!canSubmit}>
-              {submitting ? p('create_creating') : p('create_profile_submit')}
-            </button>
-            <button type="button" className="btn btn-wide" onClick={onBack}>
-              {p('back_label')}
-            </button>
+            ) : (
+              <button type="button" className="btn" onClick={() => setStep((v) => Math.max(1, v - 1))}>
+                {p('back_label')}
+              </button>
+            )}
+            {step < 3 ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={step === 1 ? !step1Valid : false}
+                onClick={() => {
+                  if (step === 2 && !sqValid) {
+                    setSqAttempted(true);
+                    return;
+                  }
+                  setStep((v) => Math.min(3, v + 1));
+                }}
+              >
+                {p('common_next')}
+              </button>
+            ) : (
+              <button type="submit" className="btn btn-primary" disabled={!canSubmit}>
+                {submitting ? p('create_creating') : p('create_profile_submit')}
+              </button>
+            )}
           </div>
         </form>
       </div>

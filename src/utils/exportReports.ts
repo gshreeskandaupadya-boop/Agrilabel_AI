@@ -44,12 +44,13 @@ const PDF_GROUPS: Array<{ title: string; fields: string[] }> = [
   },
 ];
 
-export function exportPdfBlob(
+function buildEnglishPdf(
   scan: LabelScanResult,
   // Kept for call-site compatibility; the PDF no longer embeds label image
   // crops. Locations are printed as text instead (see fieldLocationText).
-  _clips: Record<string, EvidenceClipResult> = {}
-): Blob {
+  _clips: Record<string, EvidenceClipResult> = {},
+  compact: boolean
+): { blob: Blob; totalPages: number; lastUsed: number } {
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageW = 595.28;
   const pageH = 841.89;
@@ -64,6 +65,16 @@ export function exportPdfBlob(
   const colFieldW = 112;
   const colStatusW = 120;
   const colValueW = contentW - colFieldW - colStatusW;
+  // Compact pass: slightly tighter line budgets (still above jsPDF's own
+  // fontSize*1.15 line spacing) so a near-empty last page can pull back.
+  const vLH = compact ? 9.9 : 10.5;
+  const fLH = compact ? 9.9 : 10.5;
+  const sLH = compact ? 8.8 : 9.5;
+  const padV = compact ? 8 : 10;
+  const padS = compact ? 9 : 12;
+  const minRowH = compact ? 30 : 34;
+  const groupGap = compact ? 8 : 12;
+  const candStep = compact ? 44 : 46;
 
   const synthetic = isSyntheticScan(scan);
   const fertilizer = scan.product_category === ProductCategory.FERTILIZER;
@@ -197,42 +208,7 @@ export function exportPdfBlob(
     return true;
   };
 
-  // Draw grouped 3-column tables (no row splits across pages!)
-  const drawn = new Set<string>();
-  const allGroups = [...PDF_GROUPS];
-  const extraConflicts = Object.keys(scan.fields).filter(
-    (k) => !PDF_GROUPS.some((g) => g.fields.includes(k)) && scan.fields[k].status === FieldStatus.CONFLICT
-  );
-  if (extraConflicts.length) {
-    allGroups.push({ title: 'Additional flagged items', fields: extraConflicts });
-  }
-
-  for (const group of allGroups) {
-    const fields = group.fields.filter((f) => !drawn.has(f) && shouldIncludeField(f));
-    if (!fields.length) continue;
-
-    // Ensure group heading stays with at least the column header
-    ensureSpace(58);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11.5);
-    doc.setTextColor(20, 83, 45);
-    doc.text(group.title, margin, y + 12);
-    y += 18;
-
-    // Column header bar
-    doc.setFillColor(241, 243, 240);
-    doc.setDrawColor(211, 219, 213);
-    doc.rect(margin, y, contentW, 18, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(77, 94, 85);
-    doc.text('FIELD', margin + 6, y + 11.5);
-    doc.text('VALUE & PRINTED LINE', margin + colFieldW + 6, y + 11.5);
-    doc.text('STATUS & SOURCE', margin + colFieldW + colValueW + 6, y + 11.5);
-    y += 18;
-
-    for (const fname of fields) {
-      drawn.add(fname);
+  const measureRow = (fname: string) => {
       const field = scan.fields[fname];
       const status = field?.status ?? FieldStatus.NOT_DETECTED;
       const isConflict = status === FieldStatus.CONFLICT;
@@ -275,7 +251,7 @@ export function exportPdfBlob(
 
       const candidates = isConflict && field?.candidate_values?.length ? field.candidate_values.slice(0, 4) : [];
       const candRows = Math.ceil(candidates.length / 2);
-      const candH = candRows > 0 ? candRows * 46 + 4 : 0;
+      const candH = candRows > 0 ? candRows * candStep + 4 : 0;
 
       const statusText = pdfSafeText(friendlyStatus(status));
       const sourceText = pdfSafeText(fieldLocationText(scan, field ?? null, 'en'));
@@ -287,15 +263,55 @@ export function exportPdfBlob(
       const srcLines = doc.splitTextToSize(sourceText, colStatusW - 12) as string[];
 
       const valueColH =
-        10 +
-        safeValLines.length * 10.5 +
-        (quoteLines.length ? quoteLines.length * 9.5 + 4 : 0) +
-        (extraLines.length ? extraLines.length * 9.5 + 4 : 0) +
+        padV +
+        safeValLines.length * vLH +
+        (quoteLines.length ? quoteLines.length * sLH + 4 : 0) +
+        (extraLines.length ? extraLines.length * sLH + 4 : 0) +
         candH;
-      const statusColH = 12 + statusLines.length * 9.5 + srcLines.length * 9.5;
-      const fieldColH = 12 + fieldLines.length * 10.5;
-      const rowH = Math.max(34, fieldColH, valueColH, statusColH);
+      const statusColH = padS + statusLines.length * sLH + srcLines.length * sLH;
+      const fieldColH = padS + fieldLines.length * fLH;
+      const rowH = Math.max(minRowH, fieldColH, valueColH, statusColH);
 
+    return { field, status, isConflict, isDose, fieldLines, safeValLines, quoteLines, extraLines, candidates, candRows, statusLines, srcLines, rowH };
+  };
+
+  // Draw grouped 3-column tables (no row splits across pages!)
+  const drawn = new Set<string>();
+  const allGroups = [...PDF_GROUPS];
+  const extraConflicts = Object.keys(scan.fields).filter(
+    (k) => !PDF_GROUPS.some((g) => g.fields.includes(k)) && scan.fields[k].status === FieldStatus.CONFLICT
+  );
+  if (extraConflicts.length) {
+    allGroups.push({ title: 'Additional flagged items', fields: extraConflicts });
+  }
+
+  for (const group of allGroups) {
+    const fields = group.fields.filter((f) => !drawn.has(f) && shouldIncludeField(f));
+    if (!fields.length) continue;
+
+    // Keep the group heading together with its first row.
+    ensureSpace(36 + measureRow(fields[0]).rowH + 2);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11.5);
+    doc.setTextColor(20, 83, 45);
+    doc.text(group.title, margin, y + 12);
+    y += 18;
+
+    // Column header bar
+    doc.setFillColor(241, 243, 240);
+    doc.setDrawColor(211, 219, 213);
+    doc.rect(margin, y, contentW, 18, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(77, 94, 85);
+    doc.text('FIELD', margin + 6, y + 11.5);
+    doc.text('VALUE & PRINTED LINE', margin + colFieldW + 6, y + 11.5);
+    doc.text('STATUS & SOURCE', margin + colFieldW + colValueW + 6, y + 11.5);
+    y += 18;
+
+    for (const fname of fields) {
+      drawn.add(fname);
+      const { status, isConflict, isDose, fieldLines, safeValLines, quoteLines, extraLines, candidates, statusLines, srcLines, rowH } = measureRow(fname);
       ensureSpace(rowH + 2);
 
       // Row background
@@ -329,14 +345,14 @@ export function exportPdfBlob(
       doc.setFontSize(8.5);
       doc.setTextColor(16, 34, 26);
       doc.text(safeValLines, margin + colFieldW + 7, vy);
-      vy += safeValLines.length * 10.5;
+      vy += safeValLines.length * vLH;
 
       if (quoteLines.length) {
         doc.setFont('helvetica', 'italic');
         doc.setFontSize(7.5);
         doc.setTextColor(77, 94, 85);
         doc.text(quoteLines, margin + colFieldW + 7, vy + 2);
-        vy += quoteLines.length * 9.5 + 4;
+        vy += quoteLines.length * sLH + 4;
       }
 
       if (candidates.length) {
@@ -346,7 +362,7 @@ export function exportPdfBlob(
           const colIdx = idx % 2;
           const rowIdx = Math.floor(idx / 2);
           const cx = margin + colFieldW + 7 + colIdx * (halfW + 4);
-          const cy = baseCy + rowIdx * 46;
+          const cy = baseCy + rowIdx * candStep;
           doc.setFillColor(255, 255, 255);
           doc.setDrawColor(179, 38, 30);
           doc.roundedRect(cx, cy, halfW, 40, 2, 2, 'FD');
@@ -360,7 +376,7 @@ export function exportPdfBlob(
           const cLines = (doc.splitTextToSize(pdfSafeText(cand.value), halfW - 8) as string[]).slice(0, 2);
           doc.text(cLines, cx + 4, cy + 21);
         });
-        vy += Math.ceil(candidates.length / 2) * 46 + 4;
+        vy += Math.ceil(candidates.length / 2) * candStep + 4;
       }
 
       if (extraLines.length) {
@@ -382,11 +398,11 @@ export function exportPdfBlob(
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.2);
       doc.setTextColor(77, 94, 85);
-      doc.text(srcLines, margin + colFieldW + colValueW + 6, y + 15 + statusLines.length * 9.5);
+      doc.text(srcLines, margin + colFieldW + colValueW + 6, y + 15 + statusLines.length * sLH);
 
       y += rowH;
     }
-    y += 12;
+    y += groupGap;
   }
 
   // Stamp header + hazard banner + footer on every page with accurate Page n of N
@@ -396,7 +412,26 @@ export function exportPdfBlob(
     drawPageChrome(p, totalPages);
   }
 
-  return doc.output('blob');
+  return { blob: doc.output('blob'), totalPages, lastUsed: y - contentTop };
+}
+
+/**
+ * English PDF entry point. If the standard layout strands a near-empty
+ * last page, rebuild once with tighter spacing and keep the rebuild
+ * only when it uses fewer pages or fills the last page better.
+ */
+export function exportPdfBlob(
+  scan: LabelScanResult,
+  _clips: Record<string, EvidenceClipResult> = {}
+): Blob {
+  const first = buildEnglishPdf(scan, _clips, false);
+  if (first.totalPages > 1 && first.lastUsed < 300) {
+    const compact = buildEnglishPdf(scan, _clips, true);
+    if (compact.totalPages < first.totalPages || compact.lastUsed >= first.lastUsed) {
+      return compact.blob;
+    }
+  }
+  return first.blob;
 }
 
 /**

@@ -190,6 +190,25 @@ export async function loadScanById(scanId: string, profileId?: string): Promise<
   return (doc as any).scan ?? null;
 }
 
+export async function saveScanTranslations(
+  scanId: string,
+  profileId: string | undefined,
+  language: 'hi' | 'kn',
+  translations: Record<string, string>,
+  status: 'ok' | 'partial' | 'unavailable'
+): Promise<void> {
+  const col = await scansCol();
+  await col.updateOne(
+    { scan_id: scanId, profile_id: profileId ?? null },
+    {
+      $set: {
+        [`scan.translations.${language}`]: translations,
+        [`scan.translation_status.${language}`]: status,
+      } as any,
+    }
+  );
+}
+
 export async function deleteScan(scanId: string, profileId?: string): Promise<number> {
   const col = await scansCol();
   const query: Record<string, unknown> = { scan_id: scanId };

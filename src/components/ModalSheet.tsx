@@ -40,7 +40,8 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card">
+      <div className="modal-card modal-card-fixed">
+        <div className="modal-fixed-head">
         <div className="modal-head">
           <h2>{title}</h2>
           <button
@@ -52,7 +53,8 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
             <CloseIcon size={19} />
           </button>
         </div>
-        {children}
+        </div>
+        <div className="modal-scroll-body">{children}</div>
       </div>
     </div>
   );
