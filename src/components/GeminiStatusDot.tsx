@@ -5,12 +5,16 @@ import { DisplayLanguage } from '../../shared/types';
 type DotState = 'checking' | 'connected' | 'local' | 'unreachable';
 
 interface AiHealth {
-  enabled: boolean;
-  provider: string;
-  model: string;
+  enabled?: boolean;
+  configured?: boolean;
+  reachable?: boolean;
+  checked?: boolean;
+  provider?: string;
+  mode?: string;
 }
 
 const BASE_POLL_MS = 30_000;
+const CHECKING_POLL_MS = 4_000;
 const MAX_POLL_MS = 120_000;
 
 function providerName(provider: string | undefined, p: (k: string) => string): string {
@@ -21,10 +25,11 @@ function providerName(provider: string | undefined, p: (k: string) => string): s
 
 /**
  * Live cloud-AI connection indicator shown beside the AgriLabel logo.
- * Blinking green = configured and reachable, grey = local mode (not
- * configured), red/amber = configured server cannot be reached.
- * Status comes from GET /api/health and is visible to every user;
- * the connection test stays admin-only (server enforced).
+ * Green (blinking) only after the server has really verified that the
+ * provider accepts the configured key (cached ~5 minutes server-side).
+ * Grey when cloud reading is not set up or not checked yet, red when the
+ * configured provider cannot be reached. Clicking shows only the status
+ * and Close (admins also get the connection test button).
  */
 export const GeminiStatusDot: React.FC<{
   languageCode: DisplayLanguage;
@@ -51,10 +56,16 @@ export const GeminiStatusDot: React.FC<{
       const resp = await fetch('/api/health');
       if (!resp.ok) throw new Error(`health ${resp.status}`);
       const data = await resp.json();
-      setAi(data.ai ?? null);
-      setState(data.ai?.enabled ? 'connected' : 'local');
+      const health = (data.ai ?? null) as AiHealth | null;
+      setAi(health);
+      const configured = Boolean(health?.configured ?? health?.enabled);
+      if (health?.reachable) setState('connected');
+      else if (!configured) setState('local');
+      else if (health?.checked) setState('unreachable');
+      else setState('checking');
       failuresRef.current = 0;
-      return BASE_POLL_MS;
+      // While the first real check is still running server-side, poll soon.
+      return configured && !health?.checked ? CHECKING_POLL_MS : BASE_POLL_MS;
     } catch {
       setState('unreachable');
       failuresRef.current += 1;
@@ -104,7 +115,9 @@ export const GeminiStatusDot: React.FC<{
       : state === 'local'
       ? fill('ai_status_not_configured_template', { provider })
       : state === 'unreachable'
-      ? p('ai_status_unreachable')
+      ? ai && (ai.configured ?? ai.enabled)
+        ? fill('ai_status_gemini_unreachable_template', { provider })
+        : p('ai_status_unreachable')
       : p('ai_status_checking');
 
   const runTest = async () => {
@@ -149,17 +162,7 @@ export const GeminiStatusDot: React.FC<{
               </span>
               <strong>{statusText}</strong>
             </span>
-            <span className="gemini-panel-body">
-              {state === 'connected' &&
-                fill('ai_sent_scan_template', {
-                  model: ai?.model || provider,
-                  provider,
-                })}
-              {state === 'local' && p('ai_offline_no_key')}
-              {state === 'unreachable' && p('ai_cannot_reach_server')}
-              {state === 'checking' && p('ai_checking_config')}
-            </span>
-            {testMsg && (
+            {isAdmin && testMsg && (
               <span className="gemini-panel-body" role="status">
                 {testMsg}
               </span>

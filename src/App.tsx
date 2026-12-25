@@ -31,6 +31,7 @@ import {
 } from './components/ScanLabelPage';
 import type { TextScale } from './components/SettingsPage';
 import { EndSessionModal } from './components/EndSessionModal';
+import { ContactDetailsPrompt } from './components/ContactDetailsPrompt';
 import { useOcrDiagnostics } from './hooks/useOcrDiagnostics';
 import { useTtsDiagnostics } from './hooks/useTtsDiagnostics';
 
@@ -131,6 +132,8 @@ export function App() {
 
   // Screen 19: End session modal
   const [endSessionOpen, setEndSessionOpen] = useState(false);
+  // Older profiles prompt once per sign-in for missing email/phone.
+  const [contactPromptOpen, setContactPromptOpen] = useState(false);
 
   const activeScanIdRef = useRef<string | null>(null);
   activeScanIdRef.current = scanResult?.scan_id ?? null;
@@ -218,6 +221,7 @@ export function App() {
   };
 
   const clearSessionData = () => {
+    setContactPromptOpen(false);
     stopOfflineSpeech();
     setScanResult(null);
     setThumbnails({});
@@ -232,6 +236,12 @@ export function App() {
   const enterApp = (profile: ProfileSummary | null) => {
     clearSessionData();
     setActiveProfile(profile);
+    if (
+      profile &&
+      (!(profile.has_email ?? Boolean(profile.email)) || !(profile.has_phone ?? Boolean(profile.phone)))
+    ) {
+      setContactPromptOpen(true);
+    }
     if (profile) {
       setLanguageCode(profile.language);
     }
@@ -558,6 +568,7 @@ export function App() {
               onRefreshDiagnostics={() => void loadDiagnostics(true)}
               onOpenHelp={() => setRoute('help')}
               onRequestEndSession={() => setEndSessionOpen(true)}
+              onProfileUpdated={(updated) => setActiveProfile(updated)}
               isAdmin={isAdminUser}
               onProfileDeleted={() => {
                 clearSession();
@@ -574,6 +585,18 @@ export function App() {
       </div>
 
       <MobileBottomTabs route={route} languageCode={languageCode} onNavigate={setRoute} />
+
+      {contactPromptOpen && activeProfile && (
+        <ContactDetailsPrompt
+          languageCode={languageCode}
+          profile={activeProfile}
+          onSaved={(updated) => {
+            setActiveProfile(updated);
+            setContactPromptOpen(false);
+          }}
+          onLater={() => setContactPromptOpen(false)}
+        />
+      )}
 
       {/* Screen 19: End session modal / bottom sheet */}
       {endSessionOpen && (

@@ -12,6 +12,7 @@ import { getPhrase } from '../../shared/phrases';
 import { CameraIcon, HazardIcon } from './Icons';
 import { ModalSheet } from './ModalSheet';
 import { hasBlockingQuality } from '../utils/photoQuality';
+import { resizePhotoFile } from '../utils/photoResize';
 import { ReadingProgress } from './ReadingProgress';
 import { EmptySlotCard, SlotPreviewCard } from './ScanSlots';
 import { StepsBar } from './StepsBar';
@@ -94,12 +95,12 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
   onOcrFailure,
   onOpenSettings,
 }) => {
-  // Cloud AI assist runs automatically when configured on the server.
-  // The checkbox below is a per-scan off switch: when it is off, or when
-  // AI is not configured, nothing is sent to the cloud for that scan.
-  const [aiOff, setAiOff] = useState(false);
-  const [aiConfig, setAiConfig] = useState<{ enabled: boolean; provider: string; model: string } | null>(null);
-  const useAI = Boolean(aiConfig?.enabled) && !aiOff;
+  // Cloud AI assist runs automatically whenever it is configured on the
+  // server; there is no per-scan off switch. The one short line by the
+  // scan button tells the user photos are sent for reading help.
+  const [aiConfig, setAiConfig] = useState<{ enabled: boolean; configured?: boolean; provider: string } | null>(null);
+  const aiConfigured = Boolean(aiConfig?.configured ?? aiConfig?.enabled);
+  const aiProviderName = aiConfig?.provider === 'openai' ? 'OpenAI' : 'Google Gemini';
   const [isReading, setIsReading] = useState(false);
   const [readingStep, setReadingStep] = useState(0); // 0..3
   const [scanError, setScanError] = useState<string | null>(null);
@@ -182,10 +183,10 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     canvas.toBlob(
       (blob) => {
         if (!blob) return;
-        const file = new File([blob], `${side}_camera_${Date.now()}.png`, { type: 'image/png' });
+        const file = new File([blob], `${side}_camera_${Date.now()}.jpg`, { type: 'image/jpeg' });
         void handleFilesSelected(side, [file]);
       },
-      'image/png',
+      'image/jpeg',
       0.95
     );
   };
@@ -201,7 +202,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
       onUpdateSide(side, (prev) => ({ ...prev, processing: false }));
       return;
     }
-    if (totalBytes > MAX_UPLOAD_BYTES) {
+    if (files[0].size > MAX_UPLOAD_BYTES) {
       onUpdateSide(side, (prev) => ({
         ...prev,
         files: [],
@@ -263,7 +264,8 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     setBadSide(null);
 
     const file = rawFiles[0];
-    if (file.size > MAX_UPLOAD_BYTES) {
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (isPdf && file.size > MAX_UPLOAD_BYTES) {
       onUpdateSide(side, (prev) => ({
         ...prev,
         files: [],
@@ -275,8 +277,8 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
       return;
     }
 
-    // Show progress immediately: PDF rendering can take a few seconds,
-    // and before this the slot silently stayed empty.
+    // Show progress immediately: resizing / PDF rendering can take a few
+    // seconds, and before this the slot silently stayed empty.
     onUpdateSide(side, (prev) => ({
       ...prev,
       processing: true,
@@ -288,13 +290,42 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     }));
 
     try {
-      let processedFiles: File[] = rawFiles;
+      let processedFiles: File[];
       let originalPdf: File | undefined;
-      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+      if (isPdf) {
         originalPdf = file;
-        // pdf.js is large: load it only when a PDF label is chosen.
-        const { renderPdfToPngFiles } = await import('../utils/pdfRenderer');
-        processedFiles = await renderPdfToPngFiles(file);
+        // pdf.js is large: load it only when a PDF label is chosen. Pages
+        // render one by one (small previews when the text layer is good).
+        const { renderPdfToImageFiles } = await import('../utils/pdfRenderer');
+        processedFiles = await renderPdfToImageFiles(file);
+      } else {
+        // Automatic in-browser resize + JPEG compression (orientation
+        // corrected, longest side capped, never enlarged). The farmer
+        // never has to resize or split a photo.
+        try {
+          processedFiles = [await resizePhotoFile(file)];
+        } catch {
+          onUpdateSide(side, (prev) => ({
+            ...prev,
+            files: [],
+            processing: false,
+            previewError: p('scan_photo_prepare_failed'),
+          }));
+          return;
+        }
+      }
+
+      const totalBytes = processedFiles.reduce((sum, f) => sum + f.size, 0);
+      if (totalBytes > MAX_UPLOAD_BYTES) {
+        onUpdateSide(side, (prev) => ({
+          ...prev,
+          files: [],
+          originalPdf: undefined,
+          rawName: file.name,
+          processing: false,
+          previewError: fill('scan_file_too_large_template', { name: file.name, mb: String(MAX_MB) }),
+        }));
+        return;
       }
 
       onUpdateSide(side, (prev) => ({
@@ -308,9 +339,8 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
       }));
 
       // Show page 1 right away from the local file while the server
-      // preview/quality check runs. Previously the slot sat on
-      // "Checking photo…" until the server replied — indefinitely on
-      // slow networks or free-tier cold starts.
+      // preview/quality check runs (which always ends in a result or a
+      // clear error with retry — never an endless "Checking photo...").
       try {
         const localPreview = await blobToDataUrl(processedFiles[0]);
         onUpdateSide(side, (prev) =>
@@ -320,7 +350,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         // Server preview below is the fallback.
       }
 
-      await requestPreview(side, processedFiles, file.name, file.size, 0);
+      await requestPreview(side, processedFiles, file.name, totalBytes, 0);
     } catch (err) {
       onUpdateSide(side, (prev) => ({
         ...prev,
@@ -338,7 +368,15 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
     if (!state.files.length) return;
     const nextRot = (state.rotationDeg + 90) % 360;
     onUpdateSide(side, (prev) => ({ ...prev, rotationDeg: nextRot, processing: true }));
-    await requestPreview(side, state.files, state.rawName, state.sizeKb * 1024, nextRot);
+    await requestPreview(side, state.files, state.rawName, state.files.reduce((sum, f) => sum + f.size, 0), nextRot);
+  };
+
+  const handleRetryPreview = async (side: 'front' | 'back') => {
+    const state = side === 'front' ? frontSide : backSide;
+    if (!state.files.length) return;
+    setScanError(null);
+    onUpdateSide(side, (prev) => ({ ...prev, processing: true, previewError: null }));
+    await requestPreview(side, state.files, state.rawName, state.files.reduce((sum, f) => sum + f.size, 0), state.rotationDeg);
   };
 
   const handleRemove = (side: 'front' | 'back') => {
@@ -365,6 +403,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
       backSide.previewError ||
       scanError
   );
+  const showScanRetry = Boolean(scanError && hasFront && !frontBlock.blocked && !backBlock.blocked);
   const ocrMissing = Boolean(diagnostic && !diagnostic.installed_languages.includes('eng'));
 
   // Determine step indicator: 0=Add, 1=Check, 2=Read, 3=Report
@@ -395,7 +434,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
       formData.append('ocr_langs', (ocrLangs.length ? ocrLangs : ['eng']).join(','));
       formData.append('front_rot', String(frontSide.rotationDeg));
       formData.append('back_rot', String(backSide.rotationDeg));
-      formData.append('use_ai', String(useAI));
+      formData.append('use_ai', 'true');
       if (frontSide.originalPdf) formData.append('front_pdf', frontSide.originalPdf);
       if (backSide.originalPdf) formData.append('back_pdf', backSide.originalPdf);
       frontSide.files.forEach((f) => formData.append('front_files', f));
@@ -416,9 +455,16 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
       if (!resp.ok) {
         setIsReading(false);
         setBadSide('front');
-        const msg = data.error || p('scan_read_failed_fallback');
+        const msg =
+          data.code === 'scan_busy'
+            ? p('scan_please_wait')
+            : data.code === 'too_large' || resp.status >= 500
+            ? p('scan_server_try_again')
+            : data.error || p('scan_read_failed_fallback');
         setScanError(msg);
-        onOcrFailure(msg, data.ocr_result ?? null, data.thumbnails ?? {});
+        if (data.code !== 'scan_busy') {
+          onOcrFailure(msg, data.ocr_result ?? null, data.thumbnails ?? {});
+        }
         return;
       }
 
@@ -434,7 +480,7 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
         return;
       }
       setBadSide('front');
-      setScanError(p('scan_could_not_complete'));
+      setScanError(p('scan_server_try_again'));
     }
   };
 
@@ -544,15 +590,35 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
                 ? backBlock.advice
                 : scanError || frontSide.previewError || backSide.previewError}
             </p>
-            <button
-              type="button"
-              className="btn btn-danger btn-small"
-              style={{ marginTop: '0.6rem' }}
-              onClick={() => triggerRetake(backBlock.blocked ? 'back' : 'front')}
-            >
-              <CameraIcon size={16} />
-              <span>{fill('scan_retake_photo_template', { side: backBlock.blocked ? p('scan_side_back_lower') : p('scan_side_front_lower') })}</span>
-            </button>
+            {showScanRetry ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-small"
+                style={{ marginTop: '0.6rem' }}
+                onClick={() => void handleReadLabel()}
+              >
+                <span>{p('scan_try_again')}</span>
+              </button>
+            ) : !frontBlock.blocked && !backBlock.blocked && (frontSide.previewError || backSide.previewError) ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-small"
+                style={{ marginTop: '0.6rem' }}
+                onClick={() => void handleRetryPreview(frontSide.previewError ? 'front' : 'back')}
+              >
+                <span>{p('scan_try_again')}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger btn-small"
+                style={{ marginTop: '0.6rem' }}
+                onClick={() => triggerRetake(backBlock.blocked ? 'back' : 'front')}
+              >
+                <CameraIcon size={16} />
+                <span>{fill('scan_retake_photo_template', { side: backBlock.blocked ? p('scan_side_back_lower') : p('scan_side_front_lower') })}</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -643,19 +709,10 @@ export const ScanLabelPage: React.FC<ScanLabelPageProps> = ({
 
       {hasFront && !frontBlock.blocked && !backBlock.blocked && (
         <div style={{ marginTop: '1.25rem' }}>
-          {aiConfig?.enabled && (
-            <label className="checkbox-row" style={{ marginBottom: '0.5rem' }}>
-              <input
-                type="checkbox"
-                checked={useAI}
-                onChange={(e) => setAiOff(!e.target.checked)}
-              />
-              <span>
-                {fill('scan_use_ai_label_template', {
-                  provider: aiConfig.provider === 'gemini' ? 'Gemini' : 'OpenAI',
-                })}
-              </span>
-            </label>
+          {aiConfigured && (
+            <p className="caption" style={{ marginBottom: '0.5rem' }}>
+              {fill('scan_gemini_sent_template', { provider: aiProviderName })}
+            </p>
           )}
           <div className="btn-row">
             <button

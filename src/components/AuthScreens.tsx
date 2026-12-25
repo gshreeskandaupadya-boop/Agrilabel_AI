@@ -3,6 +3,7 @@ import { getPhrase } from '../../shared/phrases';
 import { DisplayLanguage, ProfileSummary } from '../../shared/types';
 import { HazardIcon, LockIcon, LogoMark } from './Icons';
 import { PinInput } from './PinInput';
+import { isValidEmail, isValidIndianPhone, normalizeEmail, normalizeIndianPhone } from '../../shared/contact';
 import { SafetyBanner } from './SafetyBanner';
 
 const LANG_OPTIONS: Array<{ code: DisplayLanguage; label: string }> = [
@@ -311,6 +312,8 @@ export const CreateProfileScreen: React.FC<{
 }> = ({ languageCode, onCreated, onBack }) => {
   const p = (k: string) => getPhrase(k, languageCode);
   const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [lang, setLang] = useState<DisplayLanguage>(languageCode);
@@ -318,8 +321,10 @@ export const CreateProfileScreen: React.FC<{
   const [submitting, setSubmitting] = useState(false);
 
   const validName = name.trim().length >= 1 && name.trim().length <= 40;
+  const validEmail = isValidEmail(email);
+  const validPhone = isValidIndianPhone(phone);
   const pinsMatch = /^\d{4}$/.test(pin) && pin === confirmPin;
-  const canSubmit = validName && pinsMatch && !submitting;
+  const canSubmit = validName && validEmail && validPhone && pinsMatch && !submitting;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -330,13 +335,17 @@ export const CreateProfileScreen: React.FC<{
       const resp = await fetch('/api/profiles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), pin, language: lang }),
+        body: JSON.stringify({ name: name.trim(), email: normalizeEmail(email), phone: normalizeIndianPhone(phone) ?? '', pin, language: lang }),
       });
       const data = await resp.json();
       if (!resp.ok) {
         setErrorMsg(
           data.code === 'name_taken'
             ? p('create_name_taken')
+            : data.code === 'invalid_email'
+            ? p('profile_email_invalid')
+            : data.code === 'invalid_phone'
+            ? p('profile_phone_invalid')
             : data.code === 'rate_limited'
             ? p('login_rate_limited')
             : data.error || p('login_could_not_create')
@@ -372,6 +381,49 @@ export const CreateProfileScreen: React.FC<{
             onChange={(e) => setName(e.target.value)}
             required
           />
+
+          <label className="field-label" htmlFor="new-profile-email">
+            {p('profile_email_label')}
+          </label>
+          <input
+            id="new-profile-email"
+            type="email"
+            className="text-input"
+            autoComplete="email"
+            placeholder={p('profile_email_placeholder')}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+          {email.trim() && !validEmail && (
+            <div className="err-inline" role="alert">
+              <HazardIcon size={16} />
+              <span>{p('profile_email_invalid')}</span>
+            </div>
+          )}
+
+          <label className="field-label" htmlFor="new-profile-phone">
+            {p('profile_phone_label')}
+          </label>
+          <input
+            id="new-profile-phone"
+            type="tel"
+            className="text-input"
+            autoComplete="tel"
+            inputMode="tel"
+            placeholder={p('profile_phone_placeholder')}
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            required
+          />
+          {phone.trim() && !validPhone && (
+            <div className="err-inline" role="alert">
+              <HazardIcon size={16} />
+              <span>{p('profile_phone_invalid')}</span>
+            </div>
+          )}
+
+          <small style={{ marginTop: '0.5rem' }}>{p('profile_contact_why_note')}</small>
 
           <label className="field-label" htmlFor="new-pin-0">
             {p('create_profile_pin')}

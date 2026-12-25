@@ -45,6 +45,7 @@ export const ReadingProgress: React.FC<ReadingProgressProps> = ({
         )}
         <h1>{p('reading_heading')}</h1>
         <p className="muted">{p('reading_sub_cloud')}</p>
+        <p className="muted">{p('scan_please_wait')}</p>
 
         <ul className="prog-list" aria-live="polite">
           {stepLabels.map((lbl, idx) => (

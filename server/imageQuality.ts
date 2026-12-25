@@ -6,6 +6,18 @@ import {
   QualityReport,
 } from '../shared/types.js';
 
+// One libvips pipeline at a time keeps peak RSS predictable on the
+// free-tier host; scans are already serialised above this layer.
+sharp.concurrency(1);
+
+/**
+ * Long-side cap used by preprocessForOcr (the baseline OCR working size).
+ * Browsers already shrink photos to MAX_IMAGE_LONG_SIDE (3600 px) before
+ * upload; direct-API large images are only resized inside OCR
+ * preprocessing, transiently, one page at a time.
+ */
+const SERVER_LOAD_MAX_LONG_SIDE = 3600;
+
 export interface LoadedPageImage {
   image_id: string;
   filename: string;
@@ -127,7 +139,12 @@ export async function loadImageBuffer(
       );
     }
 
-    // Apply EXIF auto-orientation and optional manual quarter-turn rotation
+    // Apply EXIF auto-orientation and optional manual quarter-turn rotation,
+    // then re-encode losslessly as PNG. No resize here on purpose: browsers
+    // already cap uploads (photos and PDF renders at 2500 px long side),
+    // and resizing/re-encoding differently changed small-print OCR results
+    // (lost tokens, lower confidences). Resolution normalisation for OCR
+    // happens once, in preprocessForOcr, exactly as before.
     const normManual = ((manualRotationDeg % 360) + 360) % 360;
     let pipeline = sharp(data, { limitInputPixels: MAX_IMAGE_PIXELS }).autoOrient();
     if (normManual !== 0) {
@@ -351,8 +368,8 @@ export async function preprocessForOcr(
   if (maxDim < 1000) {
     targetW = Math.round(origWidth * 2);
     targetH = Math.round(origHeight * 2);
-  } else if (maxDim > 3600) {
-    const scale = 3600 / maxDim;
+  } else if (maxDim > SERVER_LOAD_MAX_LONG_SIDE) {
+    const scale = SERVER_LOAD_MAX_LONG_SIDE / maxDim;
     targetW = Math.max(1, Math.round(origWidth * scale));
     targetH = Math.max(1, Math.round(origHeight * scale));
   }

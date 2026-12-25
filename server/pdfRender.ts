@@ -5,14 +5,16 @@ import { MAX_PDF_PAGES } from '../shared/types.js';
 /**
  * Server-side PDF page rendering (fallback path).
  *
- * The browser normally renders PDF pages to PNGs for OCR. When that
- * render produces blank pages (e.g. JPEG2000/JBIG2 label art the
- * browser could not decode), OCR finds no text. The client also
- * uploads the original PDF, so the server can render the pages
- * itself with pdf.js + canvas and OCR those instead.
+ * The browser normally renders PDF pages for OCR. When that render
+ * produces blank pages (e.g. JPEG2000/JBIG2 label art the browser could
+ * not decode), OCR finds no text. The client also uploads the original
+ * PDF, so the server can render the pages itself with pdf.js + canvas
+ * and OCR those instead.
  *
- * Pixel cap is deliberately lower than the client render: this runs
- * on memory-constrained hosts and only needs to be OCR-legible.
+ * Pages are yielded one at a time (canvas released before the next page
+ * renders) so a multi-page PDF never holds every rendered page in
+ * memory at once. This runs only when the embedded text layer is not
+ * usable, so the pixel cap stays a safety bound, not the norm.
  */
 const MAX_SERVER_RENDER_PIXELS = 8_000_000;
 const RENDER_SCALE = 200 / 72;
@@ -34,8 +36,13 @@ function configurePdfjs(pdfjs: {
   );
 }
 
-/** Renders each PDF page to a PNG buffer. Throws on invalid/oversized PDFs. */
-export async function renderPdfPageImages(buffer: Buffer): Promise<Buffer[]> {
+export interface RenderedPdfPage {
+  page: number;
+  buffer: Buffer;
+}
+
+/** Yields one rendered page buffer at a time; each canvas is freed before the next yield. */
+export async function* renderPdfPages(buffer: Buffer): AsyncGenerator<RenderedPdfPage> {
   if (!buffer.subarray(0, 1024).includes(Buffer.from('%PDF-'))) {
     throw new Error('Invalid PDF signature.');
   }
@@ -57,9 +64,11 @@ export async function renderPdfPageImages(buffer: Buffer): Promise<Buffer[]> {
       throw new Error(`PDF exceeds the ${MAX_PDF_PAGES}-page limit.`);
     }
 
-    const pages: Buffer[] = [];
     for (let n = 1; n <= pdf.numPages; n++) {
       const page = await pdf.getPage(n);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let canvas: any = null;
+      let pngBuffer: Buffer | null = null;
       try {
         const base = page.getViewport({ scale: 1 });
         const scale = Math.min(
@@ -67,7 +76,7 @@ export async function renderPdfPageImages(buffer: Buffer): Promise<Buffer[]> {
           Math.sqrt(MAX_SERVER_RENDER_PIXELS / (base.width * base.height))
         );
         const viewport = page.getViewport({ scale });
-        const canvas = createCanvas(
+        canvas = createCanvas(
           Math.max(1, Math.round(viewport.width)),
           Math.max(1, Math.round(viewport.height))
         );
@@ -85,13 +94,29 @@ export async function renderPdfPageImages(buffer: Buffer): Promise<Buffer[]> {
           typeof (canvas as { encodeSync?: unknown }).encodeSync === 'function'
             ? (canvas as unknown as { encodeSync: (f: string) => Buffer }).encodeSync('png')
             : canvas.toBuffer('image/png');
-        pages.push(Buffer.from(png));
+        pngBuffer = Buffer.from(png);
       } finally {
+        // Release the canvas backing store before yielding this page, so
+        // OCR of page N never coexists with the canvas for page N.
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+          canvas = null;
+        }
         page.cleanup();
       }
+      if (pngBuffer) yield { page: n, buffer: pngBuffer };
     }
-    return pages;
   } finally {
     await task.destroy();
   }
+}
+
+/** Renders each PDF page to a PNG buffer. Throws on invalid/oversized PDFs. */
+export async function renderPdfPageImages(buffer: Buffer): Promise<Buffer[]> {
+  const pages: Buffer[] = [];
+  for await (const rendered of renderPdfPages(buffer)) {
+    pages.push(rendered.buffer);
+  }
+  return pages;
 }

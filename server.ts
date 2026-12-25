@@ -4,12 +4,13 @@ import { loadEnvFile } from 'node:process';
 import express from 'express';
 import cors from 'cors';
 import multer from 'multer';
-import { aiStatus, testAI } from "./server/aiClient.js";
+import { aiHealthSnapshot, testAI } from "./server/aiClient.js";
 import { assistScan } from "./server/hybridVision.js";
 import { answerWithAI } from "./server/openaiQa.js";
 import { createServer as createViteServer } from 'vite';
 import {
   LabelScanResult,
+  MAX_SCAN_REQUEST_BYTES,
   MAX_UPLOAD_BYTES,
   ProductCategory,
   ScanApiResponse,
@@ -20,7 +21,7 @@ import {
   loadImageBuffer,
   makeThumbnailDataUrl,
 } from './server/imageQuality.js';
-import { buildScanKey, getOcrDiagnostics, scanOcr, shutdownOcrWorkers, UploadedSideInput } from './server/ocr.js';
+import { getOcrDiagnostics, scanOcr, shutdownOcrWorkers, UploadedSideInput } from './server/ocr.js';
 import { reportFromOcr, syntheticDemo } from './server/pipeline.js';
 import { answerLabelQuestion } from './server/qa.js';
 import {
@@ -41,6 +42,8 @@ import {
   deleteProfile,
   getPublicProfile,
   isValidProfileId,
+  updateProfileContact,
+  updateProfileDetails,
   updateProfileLanguage,
   updateProfilePin,
   verifyProfileByName,
@@ -69,8 +72,62 @@ const HOST = '0.0.0.0';
 const CLIENT_ORIGIN = (process.env.CLIENT_ORIGIN || '').trim();
 const isProduction = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
 
-// Session OCR cache keyed by SHA-256 of inputs, settings, and rotations
-const ocrSessionCache = new Map<string, ScanApiResponse>();
+// Scans are processed strictly one at a time (plus one waiting) so concurrent
+// uploads can never stack multi-hundred-MB pipelines on the free-tier host.
+// The waiting request's body is not parsed until its turn, so it does not
+// sit in memory here either. Full responses are deliberately not cached:
+// retaining OCR words + thumbnails for repeat scans was a memory leak.
+let scanSlotsActive = 0;
+const scanSlotWaiters: Array<() => void> = [];
+
+function releaseScanSlot(): void {
+  const next = scanSlotWaiters.shift();
+  if (next) next();
+  else scanSlotsActive = Math.max(0, scanSlotsActive - 1);
+}
+
+function attachScanSlotRelease(res: express.Response): void {
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    releaseScanSlot();
+  };
+  res.once('finish', release);
+  res.once('close', release);
+}
+
+async function scanSlotGate(req: express.Request, res: express.Response, next: express.NextFunction): Promise<void> {
+  if (scanSlotsActive < 1) {
+    scanSlotsActive += 1;
+    attachScanSlotRelease(res);
+    return next();
+  }
+  if (scanSlotWaiters.length >= 1) {
+    res.status(503).json({
+      error: 'Please wait for the current scan to finish, then try again.',
+      code: 'scan_busy',
+    });
+    return;
+  }
+  res.setHeader('x-scan-queued', '1');
+  await new Promise<void>((resolve) => scanSlotWaiters.push(resolve));
+  scanSlotsActive += 1;
+  attachScanSlotRelease(res);
+  return next();
+}
+
+/** Reject oversized multipart bodies by Content-Length before multer buffers them. */
+function uploadSizeGate(maxBytes: number) {
+  return (req: express.Request, res: express.Response, next: express.NextFunction): void => {
+    const declared = Number(req.headers['content-length'] || 0);
+    if (declared > maxBytes) {
+      res.status(413).json({ error: 'Upload too large. Try again with the same photo.', code: 'too_large' });
+      return;
+    }
+    next();
+  };
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -168,7 +225,9 @@ async function startServer() {
 
   // ---- Health check ----
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', ai_provider: aiStatus().enabled ? aiStatus().provider : 'none', ai: aiStatus() });
+    // Reflects the cached real provider check, not just key presence.
+    const ai = aiHealthSnapshot();
+    res.json({ status: 'ok', ai_provider: ai.configured ? ai.provider : 'none', ai });
   });
 
   // ---- Auth routes (no auth required) ----
@@ -193,6 +252,8 @@ async function startServer() {
     const result = await createProfile({
       name: req.body?.name,
       pin: req.body?.pin,
+      email: req.body?.email,
+      phone: req.body?.phone,
       language: req.body?.language,
     });
     if (!result.ok) {
@@ -262,6 +323,40 @@ async function startServer() {
       return res.status(404).json({ error: 'Profile not found.' });
     }
     return res.json({ profile: updated });
+  });
+
+  // Add email/phone to an older profile after sign-in (no PIN needed;
+  // the signed token already proves this is the owner's session).
+  app.patch('/api/profiles/:profileId/contact', requireAuth, ownProfile, async (req, res) => {
+    const profileId = String(req.params.profileId);
+    const result = await updateProfileContact(profileId, req.body?.email, req.body?.phone);
+    if (!result.ok) {
+      return res.status(result.code === 'not_found' ? 404 : 400).json({ error: result.error, code: result.code });
+    }
+    return res.json({ profile: result.profile });
+  });
+
+  // Settings: change name/email/phone after entering the current PIN.
+  app.patch('/api/profiles/:profileId/details', requireAuth, ownProfile, async (req, res) => {
+    const profileId = String(req.params.profileId);
+    const result = await updateProfileDetails(profileId, {
+      pin: req.body?.pin,
+      name: req.body?.name,
+      email: req.body?.email,
+      phone: req.body?.phone,
+    });
+    if (!result.ok) {
+      const status =
+        result.code === 'locked'
+          ? 429
+          : result.code === 'not_found'
+          ? 404
+          : result.code === 'wrong_pin'
+          ? 401
+          : 400;
+      return res.status(status).json({ error: result.error, code: result.code, locked_seconds: result.locked_seconds });
+    }
+    return res.json({ profile: result.profile });
   });
 
   app.delete('/api/profiles/:profileId', requireAuth, ownProfile, async (req, res) => {
@@ -339,6 +434,8 @@ async function startServer() {
   app.post(
     '/api/scan',
     requireAuth,
+    uploadSizeGate(MAX_SCAN_REQUEST_BYTES),
+    scanSlotGate,
     upload.fields([
       { name: 'front_files', maxCount: 5 },
       { name: 'back_files', maxCount: 5 },
@@ -393,26 +490,10 @@ async function startServer() {
             }
           : null;
 
-        const diag = getOcrDiagnostics(['eng', 'hin']);
-        const useAI = String(req.body.use_ai ?? "true") !== "false";
+        // Cloud assist runs whenever it is configured on the server; there
+        // is no per-scan opt-out any more. (assistScan itself still falls
+        // back to the local report and says so if the provider fails.)
         const scope = await resolveProfileScope(req);
-        const cacheKey = (scope.profileId ?? req.authUser!.sub) + buildScanKey(
-          frontInput,
-          backInput,
-          category,
-          ocrLangs,
-          [frontRot, backRot],
-          diag.version
-        ) + JSON.stringify({ useAI, ...aiStatus() });
-
-        const cached = ocrSessionCache.get(cacheKey);
-        if (cached) {
-          const updatedScan: LabelScanResult = { ...cached.scan_result, language };
-          if (scope.mode !== 'guest') {
-            await insertScanSummary(updatedScan, cached.thumbnails, scope.profileId);
-          }
-          return res.json({ ...cached, scan_result: updatedScan });
-        }
 
         const { ocrResult, loadedPages } = await scanOcr(
           frontInput,
@@ -432,7 +513,7 @@ async function startServer() {
 
         try {
           const { report: localReport, isNonAg } = reportFromOcr(ocrResult, language);
-          const report = await assistScan(localReport, ocrResult, loadedPages, useAI);
+          const report = await assistScan(localReport, ocrResult, loadedPages, true);
           const responsePayload: ScanApiResponse = {
             scan_result: report,
             ocr_result: ocrResult,
@@ -441,10 +522,6 @@ async function startServer() {
           };
           if (scope.mode !== 'guest') {
             await insertScanSummary(report, thumbnails, scope.profileId);
-          }
-          if (report.ai_analysis?.mode !== 'fallback') {
-            if (ocrSessionCache.size >= 30) ocrSessionCache.delete(ocrSessionCache.keys().next().value!);
-            ocrSessionCache.set(cacheKey, responsePayload);
           }
           return res.json(responsePayload);
         } catch (reportErr) {
@@ -462,6 +539,9 @@ async function startServer() {
           return res.status(400).json({ error: err.message });
         }
         const msg = err instanceof Error ? err.message : 'Label scan failed.';
+        if (/Please wait for the current scan/i.test(msg)) {
+          return res.status(503).json({ error: msg, code: 'scan_busy' });
+        }
         return res.status(400).json({ error: msg });
       }
     }
@@ -478,7 +558,7 @@ async function startServer() {
     if (!scan || !scan.scan_id) {
       return res.status(400).json({ error: 'Active scan is required for Q&A.' });
     }
-    const answer = await answerWithAI(question, scan, uiLanguage, req.body?.use_ai !== false);
+    const answer = await answerWithAI(question, scan, uiLanguage, true);
     if (scope.mode !== 'guest') {
       await appendHistoryQa(scan.scan_id, answer, scope.profileId);
     }

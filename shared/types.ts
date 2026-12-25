@@ -36,7 +36,16 @@ export const VERBATIM_DOSE_WARNING = 'Never calculate or scale a dose.';
 export const EVIDENCE_UNAVAILABLE_MESSAGE = 'Evidence location unavailable.';
 
 export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+/** Total bytes accepted in one multipart scan request (compressed uploads). */
+export const MAX_SCAN_REQUEST_BYTES = 32 * 1024 * 1024;
 export const MAX_IMAGE_PIXELS = 25_000_000;
+/**
+ * Longest side kept for a photo after browser compression. 3600 px matches
+ * the server OCR working size: measured on real label fixtures, 2500 px
+ * loses small print (grades/composition NOT_DETECTED) while 3600 px keeps
+ * it, and the canvas stays inside mobile limits (≤4096 px sides, ≤12 MP).
+ */
+export const MAX_IMAGE_LONG_SIDE = 3600;
 export const MAX_PDF_PAGES = 5;
 
 export const SCHEMA_VERSION = '1.0.0';
@@ -272,6 +281,15 @@ export interface ProfileSummary {
   locked_seconds: number;
   created_at: string;
   last_scan_at: string | null;
+  /**
+   * Owner-only contact details. Present only in responses to the signed-in
+   * owner (never in tokens, never sent to other users or to cloud AI).
+   * Older profiles may have neither field filled in yet.
+   */
+  email?: string | null;
+  phone?: string | null;
+  has_email?: boolean;
+  has_phone?: boolean;
 }
 
 export interface ScanApiResponse {
